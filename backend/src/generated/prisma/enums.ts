@@ -9,7 +9,47 @@
 * 🟢 You can import this file directly.
 */
 
+export const StudentStatus = {
+  VALID: 'VALID',
+  OPTED_OUT: 'OPTED_OUT',
+  INVALID: 'INVALID'
+} as const
+
+export type StudentStatus = (typeof StudentStatus)[keyof typeof StudentStatus]
 
 
-// This file is empty because there are no enums in the schema.
-export {}
+export const TemplateStatus = {
+  APPROVED: 'APPROVED',
+  PENDING: 'PENDING'
+} as const
+
+export type TemplateStatus = (typeof TemplateStatus)[keyof typeof TemplateStatus]
+
+
+export const CampaignStatus = {
+  COMPLETED: 'COMPLETED',
+  SENDING: 'SENDING',
+  SCHEDULED: 'SCHEDULED',
+  DRAFT: 'DRAFT'
+} as const
+
+export type CampaignStatus = (typeof CampaignStatus)[keyof typeof CampaignStatus]
+
+
+export const DeliveryStatus = {
+  QUEUED: 'QUEUED',
+  SENT: 'SENT',
+  DELIVERED: 'DELIVERED',
+  READ: 'READ',
+  FAILED: 'FAILED'
+} as const
+
+export type DeliveryStatus = (typeof DeliveryStatus)[keyof typeof DeliveryStatus]
+
+
+export const MessageSender = {
+  ADMIN: 'ADMIN',
+  STUDENT: 'STUDENT'
+} as const
+
+export type MessageSender = (typeof MessageSender)[keyof typeof MessageSender]

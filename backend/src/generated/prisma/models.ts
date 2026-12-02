@@ -8,4 +8,10 @@
  *
  * 🟢 You can import this file directly.
  */
+export type * from './models/Student.js'
+export type * from './models/MessageTemplate.js'
+export type * from './models/Campaign.js'
+export type * from './models/CampaignRecipient.js'
+export type * from './models/DirectMessage.js'
+export type * from './models/WorkspaceConfig.js'
 export type * from './commonInputTypes.js'

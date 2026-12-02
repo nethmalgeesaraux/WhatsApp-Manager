@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -6,4 +5,143 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum StudentStatus {
+  VALID
+  OPTED_OUT
+  INVALID
+}
+
+enum TemplateStatus {
+  APPROVED
+  PENDING
+}
+
+enum CampaignStatus {
+  COMPLETED
+  SENDING
+  SCHEDULED
+  DRAFT
+}
+
+enum DeliveryStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+enum MessageSender {
+  ADMIN
+  STUDENT
+}
+
+model Student {
+  id             String        @id @default(cuid())
+  studentCode    String        @unique
+  name           String
+  phone          String        @unique
+  batch          String
+  district       String        @default("Colombo")
+  status         StudentStatus @default(VALID)
+  lastMessagedAt DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  campaignRecipients CampaignRecipient[]
+  directMessages     DirectMessage[]
+
+  @@index([batch])
+  @@index([district])
+  @@index([status])
+  @@index([name])
+}
+
+model MessageTemplate {
+  id               String         @id @default(cuid())
+  name             String         @unique
+  category         String
+  status           TemplateStatus @default(APPROVED)
+  body             String
+  headerImageLabel String?
+  ctaLabel         String?
+  usedCount        Int            @default(0)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+}
+
+model Campaign {
+  id               String         @id @default(cuid())
+  code             String         @unique
+  name             String
+  status           CampaignStatus @default(SENDING)
+  audienceTags     String[]
+  templateName     String
+  messageBody      String
+  headerImageLabel String?
+  ctaLabel         String?
+  totalContacts    Int            @default(0)
+  sentCount        Int            @default(0)
+  deliveredCount   Int            @default(0)
+  readCount        Int            @default(0)
+  repliedCount     Int            @default(0)
+  failedCount      Int            @default(0)
+  scheduledFor     DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  recipients CampaignRecipient[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model CampaignRecipient {
+  id                String         @id @default(cuid())
+  campaignId        String
+  studentId         String
+  status            DeliveryStatus @default(QUEUED)
+  errorReason       String?
+  externalMessageId String?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  readAt            DateTime?
+  updatedAt         DateTime       @updatedAt
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  student  Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, studentId])
+  @@index([campaignId, status])
+}
+
+model DirectMessage {
+  id                String         @id @default(cuid())
+  studentId         String
+  sender            MessageSender
+  text              String
+  status            DeliveryStatus @default(SENT)
+  isReadByAdmin     Boolean        @default(true)
+  externalMessageId String?
+  createdAt         DateTime       @default(now())
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId, createdAt])
+}
+
+model WorkspaceConfig {
+  id                    String   @id @default("default")
+  instituteName         String   @default("EduPulse Academy")
+  connectedPhone        String   @default("+94 77 450 2026")
+  whatsappConnected     Boolean  @default(false)
+  connectionMode        String   @default("CLOUD_API")
+  whatsappPhoneNumberId String?
+  whatsappAccessToken   String?
+  countryPrefix         String   @default("+94")
+  rateLimitPerMinute    Int      @default(60)
+  updatedAt             DateTime @updatedAt
 }

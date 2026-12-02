@@ -51,7 +51,12 @@ export const AnyNull = runtime.AnyNull
 
 
 export const ModelName = {
-
+  Student: 'Student',
+  MessageTemplate: 'MessageTemplate',
+  Campaign: 'Campaign',
+  CampaignRecipient: 'CampaignRecipient',
+  DirectMessage: 'DirectMessage',
+  WorkspaceConfig: 'WorkspaceConfig'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -68,4 +73,131 @@ export const TransactionIsolationLevel = runtime.makeStrictEnum({
 } as const)
 
 export type TransactionIsolationLevel = (typeof TransactionIsolationLevel)[keyof typeof TransactionIsolationLevel]
+
+
+export const StudentScalarFieldEnum = {
+  id: 'id',
+  studentCode: 'studentCode',
+  name: 'name',
+  phone: 'phone',
+  batch: 'batch',
+  district: 'district',
+  status: 'status',
+  lastMessagedAt: 'lastMessagedAt',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
+} as const
+
+export type StudentScalarFieldEnum = (typeof StudentScalarFieldEnum)[keyof typeof StudentScalarFieldEnum]
+
+
+export const MessageTemplateScalarFieldEnum = {
+  id: 'id',
+  name: 'name',
+  category: 'category',
+  status: 'status',
+  body: 'body',
+  headerImageLabel: 'headerImageLabel',
+  ctaLabel: 'ctaLabel',
+  usedCount: 'usedCount',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
+} as const
+
+export type MessageTemplateScalarFieldEnum = (typeof MessageTemplateScalarFieldEnum)[keyof typeof MessageTemplateScalarFieldEnum]
+
+
+export const CampaignScalarFieldEnum = {
+  id: 'id',
+  code: 'code',
+  name: 'name',
+  status: 'status',
+  audienceTags: 'audienceTags',
+  templateName: 'templateName',
+  messageBody: 'messageBody',
+  headerImageLabel: 'headerImageLabel',
+  ctaLabel: 'ctaLabel',
+  totalContacts: 'totalContacts',
+  sentCount: 'sentCount',
+  deliveredCount: 'deliveredCount',
+  readCount: 'readCount',
+  repliedCount: 'repliedCount',
+  failedCount: 'failedCount',
+  scheduledFor: 'scheduledFor',
+  completedAt: 'completedAt',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
+} as const
+
+export type CampaignScalarFieldEnum = (typeof CampaignScalarFieldEnum)[keyof typeof CampaignScalarFieldEnum]
+
+
+export const CampaignRecipientScalarFieldEnum = {
+  id: 'id',
+  campaignId: 'campaignId',
+  studentId: 'studentId',
+  status: 'status',
+  errorReason: 'errorReason',
+  externalMessageId: 'externalMessageId',
+  sentAt: 'sentAt',
+  deliveredAt: 'deliveredAt',
+  readAt: 'readAt',
+  updatedAt: 'updatedAt'
+} as const
+
+export type CampaignRecipientScalarFieldEnum = (typeof CampaignRecipientScalarFieldEnum)[keyof typeof CampaignRecipientScalarFieldEnum]
+
+
+export const DirectMessageScalarFieldEnum = {
+  id: 'id',
+  studentId: 'studentId',
+  sender: 'sender',
+  text: 'text',
+  status: 'status',
+  isReadByAdmin: 'isReadByAdmin',
+  externalMessageId: 'externalMessageId',
+  createdAt: 'createdAt'
+} as const
+
+export type DirectMessageScalarFieldEnum = (typeof DirectMessageScalarFieldEnum)[keyof typeof DirectMessageScalarFieldEnum]
+
+
+export const WorkspaceConfigScalarFieldEnum = {
+  id: 'id',
+  instituteName: 'instituteName',
+  connectedPhone: 'connectedPhone',
+  whatsappConnected: 'whatsappConnected',
+  connectionMode: 'connectionMode',
+  whatsappPhoneNumberId: 'whatsappPhoneNumberId',
+  whatsappAccessToken: 'whatsappAccessToken',
+  countryPrefix: 'countryPrefix',
+  rateLimitPerMinute: 'rateLimitPerMinute',
+  updatedAt: 'updatedAt'
+} as const
+
+export type WorkspaceConfigScalarFieldEnum = (typeof WorkspaceConfigScalarFieldEnum)[keyof typeof WorkspaceConfigScalarFieldEnum]
+
+
+export const SortOrder = {
+  asc: 'asc',
+  desc: 'desc'
+} as const
+
+export type SortOrder = (typeof SortOrder)[keyof typeof SortOrder]
+
+
+export const QueryMode = {
+  default: 'default',
+  insensitive: 'insensitive'
+} as const
+
+export type QueryMode = (typeof QueryMode)[keyof typeof QueryMode]
+
+
+export const NullsOrder = {
+  first: 'first',
+  last: 'last'
+} as const
+
+export type NullsOrder = (typeof NullsOrder)[keyof typeof NullsOrder]
 
