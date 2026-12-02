@@ -1,21 +1,35 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
-  createInitialCampaigns,
-  createInitialConversations,
-  generateInitialStudents,
-  INITIAL_ACTIVITY_30D,
-  INITIAL_TEMPLATES,
-} from "@/lib/mock-data";
-import { normalizePhoneNumber } from "@/lib/export-utils";
+  createCampaignApi,
+  createStudentApi,
+  dispatchCampaignStepApi,
+  fetchAnalyticsOverview,
+  fetchCampaigns,
+  fetchConversations,
+  fetchTemplates,
+  fetchWorkspaceConfig,
+  importStudentsFileApi,
+  markConversationReadApi,
+  sendDirectMessageApi,
+  updateWorkspaceConfigApi,
+} from "@/lib/api-client";
 import type {
+  AnalyticsOverview,
   Campaign,
   Conversation,
-  DailyActivityPoint,
   MessageTemplate,
   NavSection,
   Student,
+  WorkspaceConfig,
 } from "@/types/saas";
 
 export interface NewStudentInput {
@@ -27,9 +41,11 @@ export interface NewStudentInput {
 
 export interface CreateCampaignInput {
   name: string;
-  audienceTags: string[];
-  targetStudents: Student[];
-  templateName: string;
+  audienceMode: "all" | "batches" | "custom";
+  batches?: string[];
+  studentIds?: string[];
+  audienceTags?: string[];
+  templateName?: string;
   messageBody: string;
   headerImageLabel?: string;
   ctaLabel?: string;
@@ -49,50 +65,57 @@ interface SaasStoreValue {
   setCampaignPrefillTemplate: (tpl: MessageTemplate | null) => void;
   campaignPrefillStudents: Student[] | null;
   setCampaignPrefillStudents: (students: Student[] | null) => void;
-  activeConversationId: string;
-  setActiveConversationId: (id: string) => void;
-  whatsappConnected: boolean;
-  setWhatsappConnected: (connected: boolean) => void;
-  connectedPhone: string;
-  students: Student[];
+  activeConversationId: string | null;
+  setActiveConversationId: (id: string | null) => void;
+  analytics: AnalyticsOverview | null;
   campaigns: Campaign[];
   templates: MessageTemplate[];
   conversations: Conversation[];
-  activitySeries: DailyActivityPoint[];
+  workspace: WorkspaceConfig | null;
+  isInitialLoading: boolean;
+  backendError: string | null;
+  contactsRefreshKey: number;
   toastMessage: string | null;
   showToast: (msg: string) => void;
-  addStudent: (input: NewStudentInput) => void;
-  importStudentsBulk: (rows: NewStudentInput[]) => {
+  refreshAll: () => Promise<void>;
+  addStudent: (input: NewStudentInput) => Promise<void>;
+  importStudentsFile: (
+    file: File,
+    defaultBatch: string,
+    defaultDistrict?: string,
+  ) => Promise<{
     added: number;
     duplicates: number;
     invalid: number;
-  };
-  createCampaign: (input: CreateCampaignInput) => Campaign;
-  simulateCampaignTick: (campaignId: string) => void;
-  sendDirectMessage: (student: Student, text: string) => void;
-  openChatWithStudent: (student: Student) => void;
+    totalStudents: number;
+  }>;
+  createCampaign: (input: CreateCampaignInput) => Promise<Campaign>;
+  dispatchCampaignStep: (campaignId: string) => Promise<void>;
+  sendDirectMessage: (student: Student, text: string) => Promise<void>;
+  openChatWithStudent: (student: Student) => Promise<void>;
   openCampaignWithTemplate: (tpl: MessageTemplate) => void;
   openCampaignWithStudents: (selected: Student[], label: string) => void;
+  updateWorkspace: (
+    dto: Partial<WorkspaceConfig> & { whatsappAccessToken?: string },
+  ) => Promise<void>;
 }
 
 const SaasStoreContext = createContext<SaasStoreValue | null>(null);
 
 export function SaasStoreProvider({ children }: { children: React.ReactNode }) {
-  const [students, setStudents] = useState<Student[]>(() =>
-    generateInitialStudents(20000),
-  );
-  const [campaigns, setCampaigns] = useState<Campaign[]>(() =>
-    createInitialCampaigns(generateInitialStudents(600)),
-  );
-  const [templates] = useState<MessageTemplate[]>(INITIAL_TEMPLATES);
-  const [conversations, setConversations] = useState<Conversation[]>(() =>
-    createInitialConversations(generateInitialStudents(12)),
-  );
-  const [activitySeries, setActivitySeries] =
-    useState<DailyActivityPoint[]>(INITIAL_ACTIVITY_30D);
+  const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [templates, setTemplates] = useState<MessageTemplate[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [workspace, setWorkspace] = useState<WorkspaceConfig | null>(null);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [backendError, setBackendError] = useState<string | null>(null);
+  const [contactsRefreshKey, setContactsRefreshKey] = useState(0);
 
   const [activeNav, setActiveNav] = useState<NavSection>("dashboard");
-  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(
+    null,
+  );
   const [isImportModalOpen, setImportModalOpen] = useState(false);
   const [isCreateCampaignOpen, setCreateCampaignOpen] = useState(false);
   const [campaignPrefillTemplate, setCampaignPrefillTemplate] =
@@ -100,285 +123,174 @@ export function SaasStoreProvider({ children }: { children: React.ReactNode }) {
   const [campaignPrefillStudents, setCampaignPrefillStudents] = useState<
     Student[] | null
   >(null);
-  const [activeConversationId, setActiveConversationId] = useState("conv-1");
-  const [whatsappConnected, setWhatsappConnected] = useState(true);
+  const [activeConversationId, setActiveConversationId] = useState<
+    string | null
+  >(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 3600);
+    }, 3800);
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    try {
+      const [overviewData, campaignsData, templatesData, convData, wsData] =
+        await Promise.all([
+          fetchAnalyticsOverview(30),
+          fetchCampaigns(),
+          fetchTemplates(),
+          fetchConversations(),
+          fetchWorkspaceConfig(),
+        ]);
+      setAnalytics(overviewData);
+      setCampaigns(campaignsData);
+      setTemplates(templatesData);
+      setConversations(convData);
+      setWorkspace(wsData);
+      setBackendError(null);
+      setActiveConversationId((prev) => prev ?? convData[0]?.id ?? null);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Unable to connect to backend API";
+      setBackendError(msg);
+    } finally {
+      setIsInitialLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      fetchAnalyticsOverview(30),
+      fetchCampaigns(),
+      fetchTemplates(),
+      fetchConversations(),
+      fetchWorkspaceConfig(),
+    ])
+      .then(([overviewData, campaignsData, templatesData, convData, wsData]) => {
+        if (cancelled) return;
+        setAnalytics(overviewData);
+        setCampaigns(campaignsData);
+        setTemplates(templatesData);
+        setConversations(convData);
+        setWorkspace(wsData);
+        setBackendError(null);
+        setActiveConversationId((prev) => prev ?? convData[0]?.id ?? null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Unable to connect to backend API";
+        setBackendError(msg);
+      })
+      .finally(() => {
+        if (!cancelled) setIsInitialLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const addStudent = useCallback(
-    (input: NewStudentInput) => {
-      const { formatted, valid } = normalizePhoneNumber(input.phone);
-      setStudents((prev) => {
-        const nextNum = prev.length + 1;
-        const newStudent: Student = {
-          id: `stu-${Date.now()}-${nextNum}`,
-          studentCode: `STU-${String(nextNum).padStart(5, "0")}`,
-          name: input.name.trim(),
-          phone: formatted,
-          batch: input.batch,
-          district: input.district,
-          status: valid ? "Valid" : "Invalid",
-          lastMessagedAt: "Never",
-          tags: [input.batch, input.district],
-        };
-        return [newStudent, ...prev];
-      });
-      showToast(`Added ${input.name} to student database`);
+    async (input: NewStudentInput) => {
+      const created = await createStudentApi(input);
+      setContactsRefreshKey((k) => k + 1);
+      await refreshAll();
+      showToast(`Saved ${created.name} (${created.studentCode}) to PostgreSQL`);
     },
-    [showToast],
+    [refreshAll, showToast],
   );
 
-  const importStudentsBulk = useCallback(
-    (rows: NewStudentInput[]) => {
-      let added = 0;
-      let duplicates = 0;
-      let invalid = 0;
-
-      setStudents((prev) => {
-        const existingPhones = new Set(prev.map((s) => s.phone));
-        const inserted: Student[] = [];
-        let counter = prev.length;
-
-        for (const row of rows) {
-          const { formatted, valid } = normalizePhoneNumber(row.phone);
-          if (!row.name.trim() || !formatted) {
-            invalid++;
-            continue;
-          }
-          if (existingPhones.has(formatted)) {
-            duplicates++;
-            continue;
-          }
-          existingPhones.add(formatted);
-          counter++;
-          if (!valid) invalid++;
-          added++;
-          inserted.push({
-            id: `stu-imp-${Date.now()}-${counter}`,
-            studentCode: `STU-${String(counter).padStart(5, "0")}`,
-            name: row.name.trim(),
-            phone: formatted,
-            batch: row.batch || "2026 A/L Physics",
-            district: row.district || "Colombo",
-            status: valid ? "Valid" : "Invalid",
-            lastMessagedAt: "Just imported",
-            tags: [row.batch || "2026 A/L Physics", row.district || "Colombo"],
-          });
-        }
-
-        return [...inserted, ...prev];
-      });
-
-      showToast(
-        `Imported ${added.toLocaleString()} new students (${duplicates} duplicates skipped)`,
+  const importStudentsFile = useCallback(
+    async (file: File, defaultBatch: string, defaultDistrict = "Colombo") => {
+      const res = await importStudentsFileApi(
+        file,
+        defaultBatch,
+        defaultDistrict,
       );
-      return { added, duplicates, invalid };
+      setContactsRefreshKey((k) => k + 1);
+      await refreshAll();
+      showToast(
+        `Imported ${res.added.toLocaleString()} students to Supabase (${res.duplicates} duplicates skipped)`,
+      );
+      return res;
     },
-    [showToast],
+    [refreshAll, showToast],
   );
 
   const createCampaign = useCallback(
-    (input: CreateCampaignInput): Campaign => {
-      const total = input.targetStudents.length;
-      const isScheduled = Boolean(input.scheduledFor);
-      const initialSent = isScheduled ? 0 : Math.max(1, Math.round(total * 0.35));
-      const initialDelivered = isScheduled ? 0 : Math.round(initialSent * 0.92);
-      const initialRead = isScheduled ? 0 : Math.round(initialDelivered * 0.68);
-      const initialFailed = isScheduled ? 0 : Math.max(0, initialSent - initialDelivered);
-
-      const sampleRecipients = input.targetStudents.slice(0, 60).map((s, idx) => ({
-        id: `rcp-${Date.now()}-${idx}`,
-        studentCode: s.studentCode,
-        studentName: s.name,
-        phone: s.phone,
-        batch: s.batch,
-        status: isScheduled
-          ? ("Sent" as const)
-          : idx % 20 === 0
-            ? ("Failed" as const)
-            : idx % 3 === 0
-              ? ("Read" as const)
-              : ("Delivered" as const),
-        updatedAt: "Just now",
-        errorReason:
-          !isScheduled && idx % 20 === 0
-            ? "Number not registered on WhatsApp"
-            : undefined,
-      }));
-
-      const nextCode = `CMP-${1028 + campaigns.length}`;
-      const newCampaign: Campaign = {
-        id: `cmp-${Date.now()}`,
-        code: nextCode,
-        name: input.name,
-        status: isScheduled ? "Scheduled" : "Sending",
-        createdAt: "Dec 01, 2026 • Just now",
-        scheduledFor: input.scheduledFor,
-        audienceTags: input.audienceTags,
-        totalContacts: total,
-        sentCount: initialSent,
-        deliveredCount: initialDelivered,
-        readCount: initialRead,
-        repliedCount: isScheduled ? 0 : Math.round(initialRead * 0.08),
-        failedCount: initialFailed,
-        templateName: input.templateName || "Custom WhatsApp Broadcast",
-        messageBody: input.messageBody,
-        headerImageLabel: input.headerImageLabel,
-        ctaLabel: input.ctaLabel,
-        recipients: sampleRecipients,
-      };
-
-      setCampaigns((prev) => [newCampaign, ...prev]);
-
-      if (!isScheduled) {
-        setActivitySeries((prev) => {
-          const copy = [...prev];
-          const last = copy[copy.length - 1];
-          copy[copy.length - 1] = {
-            ...last,
-            sent: last.sent + initialSent,
-            delivered: last.delivered + initialDelivered,
-            read: last.read + initialRead,
-            failed: last.failed + initialFailed,
-          };
-          return copy;
-        });
-      }
-
-      setSelectedCampaignId(newCampaign.id);
+    async (input: CreateCampaignInput): Promise<Campaign> => {
+      const created = await createCampaignApi(input);
+      await refreshAll();
+      setSelectedCampaignId(created.id);
       setActiveNav("campaigns");
       showToast(
-        isScheduled
-          ? `Campaign ${nextCode} scheduled for ${input.scheduledFor}`
-          : `Campaign ${nextCode} launched to ${total.toLocaleString()} students!`,
+        created.status === "SCHEDULED"
+          ? `Campaign ${created.code} scheduled in database`
+          : `Campaign ${created.code} launched to ${created.totalContacts.toLocaleString()} students!`,
       );
-      return newCampaign;
+      return created;
     },
-    [campaigns.length, showToast],
+    [refreshAll, showToast],
   );
 
-  const simulateCampaignTick = useCallback(
-    (campaignId: string) => {
-      setCampaigns((prev) =>
-        prev.map((cmp) => {
-          if (cmp.id !== campaignId) return cmp;
-          if (cmp.status === "Completed") return cmp;
-
-          const remaining = Math.max(0, cmp.totalContacts - cmp.sentCount);
-          const batchStep =
-            remaining === 0 ? 0 : Math.min(remaining, Math.max(250, Math.ceil(cmp.totalContacts * 0.28)));
-          const nextSent = cmp.sentCount + batchStep;
-          const nextFailed =
-            cmp.failedCount + Math.round(batchStep * 0.022);
-          const nextDelivered = Math.min(
-            nextSent - nextFailed,
-            cmp.deliveredCount + Math.round(batchStep * 0.96),
-          );
-          const nextRead = Math.min(
-            nextDelivered,
-            cmp.readCount + Math.round(nextDelivered * 0.14),
-          );
-          const nextReplied =
-            cmp.repliedCount + Math.round(batchStep * 0.04);
-          const isNowDone = nextSent >= cmp.totalContacts;
-
-          return {
-            ...cmp,
-            status: isNowDone ? "Completed" : "Sending",
-            completedAt: isNowDone ? "Dec 01, 2026 • Just now" : cmp.completedAt,
-            sentCount: nextSent,
-            deliveredCount: nextDelivered,
-            readCount: nextRead,
-            repliedCount: nextReplied,
-            failedCount: nextFailed,
-            recipients: cmp.recipients.map((r, i) =>
-              r.status === "Sent" || (r.status === "Delivered" && i % 2 === 0)
-                ? { ...r, status: "Read", updatedAt: "Just now" }
-                : r,
-            ),
-          };
-        }),
-      );
-      showToast("Updated live delivery & read receipts");
+  const dispatchCampaignStep = useCallback(
+    async (campaignId: string) => {
+      await dispatchCampaignStepApi(campaignId);
+      await refreshAll();
+      showToast("Dispatched next batch & updated delivery receipts");
     },
-    [showToast],
+    [refreshAll, showToast],
   );
 
   const sendDirectMessage = useCallback(
-    (student: Student, text: string) => {
-      const nowLabel = "Just now";
+    async (student: Student, text: string) => {
+      const res = await sendDirectMessageApi(student.id, text);
+      await refreshAll();
+      setActiveConversationId(student.id);
+      setContactsRefreshKey((k) => k + 1);
+      showToast(
+        res.errorReason
+          ? `Message failed: ${res.errorReason}`
+          : `Message sent to ${student.name} (${res.deliveryMode})`,
+      );
+    },
+    [refreshAll, showToast],
+  );
+
+  const openChatWithStudent = useCallback(
+    async (student: Student) => {
       setConversations((prev) => {
-        const existing = prev.find((c) => c.studentId === student.id || c.phone === student.phone);
-        const newMsg = {
-          id: `msg-${Date.now()}`,
-          sender: "admin" as const,
-          text,
-          time: nowLabel,
-          status: "Delivered" as const,
-        };
-        if (existing) {
-          setActiveConversationId(existing.id);
-          return prev.map((c) =>
-            c.id === existing.id
-              ? {
-                  ...c,
-                  unread: 0,
-                  lastTime: nowLabel,
-                  messages: [...c.messages, newMsg],
-                }
-              : c,
-          );
-        }
-        const created: Conversation = {
-          id: `conv-${Date.now()}`,
+        const exists = prev.some((c) => c.studentId === student.id);
+        if (exists) return prev;
+        const placeholder: Conversation = {
+          id: student.id,
           studentId: student.id,
           studentName: student.name,
           studentCode: student.studentCode,
           phone: student.phone,
           batch: student.batch,
           unread: 0,
-          lastTime: nowLabel,
-          messages: [newMsg],
+          lastTime: "New",
+          messages: [],
         };
-        setActiveConversationId(created.id);
-        return [created, ...prev];
+        return [placeholder, ...prev];
       });
-      showToast(`WhatsApp message sent to ${student.name}`);
-    },
-    [showToast],
-  );
-
-  const openChatWithStudent = useCallback((student: Student) => {
-    setConversations((prev) => {
-      const existing = prev.find(
-        (c) => c.studentId === student.id || c.phone === student.phone,
-      );
-      if (existing) {
-        setActiveConversationId(existing.id);
-        return prev;
+      setActiveConversationId(student.id);
+      setActiveNav("inbox");
+      try {
+        await markConversationReadApi(student.id);
+      } catch {
+        // ignore if no prior unread messages
       }
-      const created: Conversation = {
-        id: `conv-${Date.now()}`,
-        studentId: student.id,
-        studentName: student.name,
-        studentCode: student.studentCode,
-        phone: student.phone,
-        batch: student.batch,
-        unread: 0,
-        lastTime: "New",
-        messages: [],
-      };
-      setActiveConversationId(created.id);
-      return [created, ...prev];
-    });
-    setActiveNav("inbox");
-  }, []);
+    },
+    [],
+  );
 
   const openCampaignWithTemplate = useCallback((tpl: MessageTemplate) => {
     setCampaignPrefillTemplate(tpl);
@@ -392,6 +304,15 @@ export function SaasStoreProvider({ children }: { children: React.ReactNode }) {
       setCampaignPrefillTemplate(null);
       setCreateCampaignOpen(true);
       showToast(`Selected ${selected.length.toLocaleString()} students (${label})`);
+    },
+    [showToast],
+  );
+
+  const updateWorkspace = useCallback(
+    async (dto: Partial<WorkspaceConfig> & { whatsappAccessToken?: string }) => {
+      const updated = await updateWorkspaceConfigApi(dto);
+      setWorkspace(updated);
+      showToast("Workspace settings saved to PostgreSQL");
     },
     [showToast],
   );
@@ -412,24 +333,26 @@ export function SaasStoreProvider({ children }: { children: React.ReactNode }) {
       setCampaignPrefillStudents,
       activeConversationId,
       setActiveConversationId,
-      whatsappConnected,
-      setWhatsappConnected,
-      connectedPhone: "+94 77 450 2026",
-      students,
+      analytics,
       campaigns,
       templates,
       conversations,
-      activitySeries,
+      workspace,
+      isInitialLoading,
+      backendError,
+      contactsRefreshKey,
       toastMessage,
       showToast,
+      refreshAll,
       addStudent,
-      importStudentsBulk,
+      importStudentsFile,
       createCampaign,
-      simulateCampaignTick,
+      dispatchCampaignStep,
       sendDirectMessage,
       openChatWithStudent,
       openCampaignWithTemplate,
       openCampaignWithStudents,
+      updateWorkspace,
     }),
     [
       activeNav,
@@ -439,22 +362,26 @@ export function SaasStoreProvider({ children }: { children: React.ReactNode }) {
       campaignPrefillTemplate,
       campaignPrefillStudents,
       activeConversationId,
-      whatsappConnected,
-      students,
+      analytics,
       campaigns,
       templates,
       conversations,
-      activitySeries,
+      workspace,
+      isInitialLoading,
+      backendError,
+      contactsRefreshKey,
       toastMessage,
       showToast,
+      refreshAll,
       addStudent,
-      importStudentsBulk,
+      importStudentsFile,
       createCampaign,
-      simulateCampaignTick,
+      dispatchCampaignStep,
       sendDirectMessage,
       openChatWithStudent,
       openCampaignWithTemplate,
       openCampaignWithStudents,
+      updateWorkspace,
     ],
   );
 

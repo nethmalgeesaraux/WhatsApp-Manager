@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -18,58 +18,36 @@ import {
 } from "lucide-react";
 import { useSaasStore } from "@/context/saas-store";
 import { MessageActivityChart } from "@/components/MessageActivityChart";
-import { downloadAllCampaignsExcel } from "@/lib/export-utils";
+import {
+  fetchAnalyticsOverview,
+  getAllCampaignsExcelUrl,
+} from "@/lib/api-client";
+import type { AnalyticsOverview } from "@/types/saas";
 
 export function DashboardView() {
   const {
-    students,
+    analytics,
     campaigns,
-    activitySeries,
-    whatsappConnected,
+    workspace,
+    isInitialLoading,
     setActiveNav,
     setSelectedCampaignId,
     setImportModalOpen,
     setCreateCampaignOpen,
-    showToast,
   } = useSaasStore();
 
-  const [range, setRange] = useState<"7d" | "14d" | "30d">("30d");
+  const [range, setRange] = useState<7 | 14 | 30>(30);
+  const [rangeAnalytics, setRangeAnalytics] =
+    useState<AnalyticsOverview | null>(null);
 
-  const stats = useMemo(() => {
-    const validStudents = students.filter((s) => s.status === "Valid").length;
-    const totalSent = campaigns.reduce((s, c) => s + c.sentCount, 0);
-    const totalDelivered = campaigns.reduce((s, c) => s + c.deliveredCount, 0);
-    const totalRead = campaigns.reduce((s, c) => s + c.readCount, 0);
-    const totalFailed = campaigns.reduce((s, c) => s + c.failedCount, 0);
+  useEffect(() => {
+    void fetchAnalyticsOverview(range)
+      .then((res) => setRangeAnalytics(res))
+      .catch(() => setRangeAnalytics(null));
+  }, [range, campaigns.length]);
 
-    const deliveryRate =
-      totalSent > 0 ? ((totalDelivered / totalSent) * 100).toFixed(1) : "0.0";
-    const readRate =
-      totalDelivered > 0
-        ? ((totalRead / totalDelivered) * 100).toFixed(1)
-        : "0.0";
-    const successRate =
-      totalSent > 0
-        ? (((totalSent - totalFailed) / totalSent) * 100).toFixed(1)
-        : "100.0";
-
-    return {
-      validStudents,
-      totalSent,
-      totalDelivered,
-      totalRead,
-      totalFailed,
-      deliveryRate,
-      readRate,
-      successRate,
-    };
-  }, [campaigns, students]);
-
-  const visibleActivity = useMemo(() => {
-    if (range === "7d") return activitySeries.slice(-7);
-    if (range === "14d") return activitySeries.slice(-14);
-    return activitySeries;
-  }, [activitySeries, range]);
+  const data = rangeAnalytics ?? analytics;
+  const whatsappConnected = workspace?.whatsappConnected ?? false;
 
   return (
     <div className="space-y-6">
@@ -79,15 +57,15 @@ export function DashboardView() {
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/90 border border-emerald-200 text-xs font-semibold text-emerald-700">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              20,000+ Student Database & Bulk WhatsApp Engine
+              Supabase PostgreSQL • Live Production Data
             </div>
             <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-              👋 Welcome back, EduPulse WA Sender!
+              👋 Welcome back, {workspace?.instituteName ?? "WhatsBoost"}!
             </h2>
             <p className="text-sm text-slate-600 max-w-2xl">
-              Here&apos;s what&apos;s happening with your student phone database
-              and WhatsApp campaigns today. Upload Excel/CSV lists, launch bulk
-              broadcasts, and track live read receipts.
+              Manage your student phone database, upload Excel/CSV files, launch
+              WhatsApp bulk campaigns, and track live Sent, Delivered, Read &
+              Failed reports.
             </p>
           </div>
 
@@ -124,15 +102,17 @@ export function DashboardView() {
                 Total Students
               </p>
               <p className="text-3xl font-extrabold text-slate-900 mt-2">
-                {students.length.toLocaleString()}
+                {isInitialLoading
+                  ? "—"
+                  : (data?.totalStudents ?? 0).toLocaleString()}
               </p>
             </div>
             <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
               <Users className="w-5 h-5" />
             </div>
           </div>
-          <p className="mt-3 text-xs font-medium text-emerald-700 flex items-center gap-1">
-            <span>{stats.validStudents.toLocaleString()} valid WhatsApp numbers</span>
+          <p className="mt-3 text-xs font-medium text-emerald-700">
+            {(data?.validStudents ?? 0).toLocaleString()} valid WhatsApp numbers
           </p>
         </div>
 
@@ -146,7 +126,9 @@ export function DashboardView() {
                 Messages Sent
               </p>
               <p className="text-3xl font-extrabold text-slate-900 mt-2">
-                {stats.totalSent.toLocaleString()}
+                {isInitialLoading
+                  ? "—"
+                  : (data?.totalSent ?? 0).toLocaleString()}
               </p>
             </div>
             <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
@@ -155,7 +137,7 @@ export function DashboardView() {
           </div>
           <p className="mt-3 text-xs font-medium text-emerald-700 flex items-center gap-1">
             <ArrowUpRight className="w-3.5 h-3.5" />
-            <span>+15.4% from last month</span>
+            <span>{data?.directMessageCount ?? 0} direct inbox messages</span>
           </p>
         </div>
 
@@ -169,7 +151,7 @@ export function DashboardView() {
                 Campaigns Created
               </p>
               <p className="text-3xl font-extrabold text-slate-900 mt-2">
-                {campaigns.length}
+                {isInitialLoading ? "—" : (data?.totalCampaigns ?? 0)}
               </p>
             </div>
             <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
@@ -177,8 +159,8 @@ export function DashboardView() {
             </div>
           </div>
           <p className="mt-3 text-xs font-medium text-slate-500">
-            {campaigns.filter((c) => c.status === "Sending").length} sending •{" "}
-            {campaigns.filter((c) => c.status === "Scheduled").length} scheduled
+            {data?.sendingCampaigns ?? 0} sending •{" "}
+            {data?.scheduledCampaigns ?? 0} scheduled
           </p>
         </div>
 
@@ -192,7 +174,7 @@ export function DashboardView() {
                 Delivery Rate
               </p>
               <p className="text-3xl font-extrabold text-slate-900 mt-2">
-                {stats.deliveryRate}%
+                {data?.deliveryRate ?? 0}%
               </p>
             </div>
             <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
@@ -200,12 +182,12 @@ export function DashboardView() {
             </div>
           </div>
           <p className="mt-3 text-xs font-medium text-emerald-700">
-            {stats.readRate}% student read rate
+            {data?.readRate ?? 0}% student read rate
           </p>
         </div>
       </section>
 
-      {/* Quick Actions Row (Image 1 inspired) */}
+      {/* Quick Actions Row */}
       <section className="bg-white rounded-2xl border border-[#e5ece8] p-5">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-[15px] font-bold text-slate-900">Quick Actions</h3>
@@ -238,7 +220,7 @@ export function DashboardView() {
             </div>
             <p className="text-sm font-bold text-slate-900">Create Campaign</p>
             <p className="text-xs text-slate-500 mt-0.5">
-              Launch or schedule 20k bulk broadcast
+              Launch or schedule bulk broadcast
             </p>
           </button>
 
@@ -256,13 +238,9 @@ export function DashboardView() {
             </p>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              downloadAllCampaignsExcel(campaigns);
-              showToast("Downloaded campaign analytics report (.xlsx)");
-            }}
-            className="text-left p-4 rounded-xl border border-[#e5ece8] hover:border-emerald-400 hover:bg-emerald-50/40 transition-all group"
+          <a
+            href={getAllCampaignsExcelUrl()}
+            className="text-left p-4 rounded-xl border border-[#e5ece8] hover:border-emerald-400 hover:bg-emerald-50/40 transition-all group block"
           >
             <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center mb-3 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
               <BarChart3 className="w-4 h-4" />
@@ -271,7 +249,7 @@ export function DashboardView() {
             <p className="text-xs text-slate-500 mt-0.5">
               Export Sent, Delivered, Read & Failed
             </p>
-          </button>
+          </a>
         </div>
       </section>
 
@@ -283,21 +261,20 @@ export function DashboardView() {
               Performance Overview
             </h3>
             <p className="text-xs text-slate-500">
-              Real-time WhatsApp campaign delivery & failure health
+              Aggregated directly from PostgreSQL campaign delivery tables
             </p>
           </div>
           <select
             value={range}
-            onChange={(e) => setRange(e.target.value as "7d" | "14d" | "30d")}
+            onChange={(e) => setRange(Number(e.target.value) as 7 | 14 | 30)}
             className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-[#f8fbf9] border border-[#dce6e0] rounded-xl focus:outline-none focus:border-emerald-500"
           >
-            <option value="30d">Last 30 days</option>
-            <option value="14d">Last 14 days</option>
-            <option value="7d">Last 7 days</option>
+            <option value={30}>Last 30 days</option>
+            <option value={14}>Last 14 days</option>
+            <option value={7}>Last 7 days</option>
           </select>
         </div>
 
-        {/* 3 Colored Summary Cards (Image 3) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="rounded-2xl border border-emerald-200/80 bg-[#f0fbf4] p-4 flex items-center gap-4">
             <div className="w-12 h-12 rounded-xl bg-white border border-emerald-200 flex items-center justify-center text-emerald-600 shrink-0">
@@ -305,13 +282,10 @@ export function DashboardView() {
             </div>
             <div>
               <p className="text-2xl font-extrabold text-emerald-700">
-                {stats.totalSent.toLocaleString()}
+                {(data?.totalSent ?? 0).toLocaleString()}
               </p>
               <p className="text-xs font-semibold text-emerald-800">
                 Messages Sent
-              </p>
-              <p className="text-[11px] text-emerald-600 mt-0.5">
-                ↑ 15% vs last 30 days
               </p>
             </div>
           </div>
@@ -322,13 +296,10 @@ export function DashboardView() {
             </div>
             <div>
               <p className="text-2xl font-extrabold text-rose-700">
-                {stats.totalFailed.toLocaleString()}
+                {(data?.totalFailed ?? 0).toLocaleString()}
               </p>
               <p className="text-xs font-semibold text-rose-800">
                 Failed Messages
-              </p>
-              <p className="text-[11px] text-rose-600 mt-0.5">
-                ↓ 1.8% invalid numbers filtered
               </p>
             </div>
           </div>
@@ -339,23 +310,19 @@ export function DashboardView() {
             </div>
             <div>
               <p className="text-2xl font-extrabold text-blue-700">
-                {stats.successRate}%
+                {data?.successRate ?? 100}%
               </p>
               <p className="text-xs font-semibold text-blue-800">
                 Success Rate
-              </p>
-              <p className="text-[11px] text-blue-600 mt-0.5">
-                ↑ {stats.readRate}% student read rate
               </p>
             </div>
           </div>
         </div>
 
-        {/* SVG Line/Area Chart */}
-        <MessageActivityChart data={visibleActivity} />
+        <MessageActivityChart data={data?.activitySeries ?? []} />
       </section>
 
-      {/* Recent Campaigns & WhatsApp Connection Callout (Image 1 + Image 4) */}
+      {/* Recent Campaigns & Connection Card */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <section className="xl:col-span-2 bg-white rounded-2xl border border-[#e5ece8] p-5">
           <div className="flex items-center justify-between mb-4">
@@ -364,7 +331,7 @@ export function DashboardView() {
                 Recent Campaigns
               </h3>
               <p className="text-xs text-slate-500">
-                Click any campaign to inspect Delivered, Read & Failed breakdown
+                Real broadcast campaigns stored in Supabase PostgreSQL
               </p>
             </div>
             <button
@@ -376,89 +343,119 @@ export function DashboardView() {
             </button>
           </div>
 
-          <div className="space-y-3">
-            {campaigns.slice(0, 4).map((c) => {
-              const delPct =
-                c.sentCount > 0
-                  ? Math.round((c.deliveredCount / c.sentCount) * 100)
-                  : 0;
-              return (
-                <div
-                  key={c.id}
-                  onClick={() => {
-                    setSelectedCampaignId(c.id);
-                    setActiveNav("campaigns");
-                  }}
-                  className="cursor-pointer p-3.5 rounded-xl border border-[#e8efea] hover:border-emerald-300 hover:bg-[#f9fcfa] transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          {campaigns.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#dce6e0] bg-[#fafdfb] p-8 text-center space-y-3">
+              <p className="text-sm font-bold text-slate-800">
+                No campaigns created yet
+              </p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Upload your student Excel/CSV phone numbers first, then click
+                &ldquo;Launch Campaign&rdquo; to send your first bulk WhatsApp
+                broadcast.
+              </p>
+              <div className="flex justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setImportModalOpen(true)}
+                  className="px-3.5 py-2 rounded-xl border border-[#dce6e0] bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-mono font-semibold text-slate-500">
-                        {c.code}
-                      </span>
-                      <span
-                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                          c.status === "Completed"
-                            ? "bg-emerald-100 text-emerald-700"
-                            : c.status === "Sending"
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-sky-100 text-sky-700"
-                        }`}
-                      >
-                        {c.status}
-                      </span>
+                  Upload Students
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateCampaignOpen(true)}
+                  className="px-3.5 py-2 rounded-xl bg-[#16a34a] text-white text-xs font-semibold hover:bg-[#15803d]"
+                >
+                  Create Campaign
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {campaigns.slice(0, 4).map((c) => {
+                const delPct =
+                  c.sentCount > 0
+                    ? Math.round((c.deliveredCount / c.sentCount) * 100)
+                    : 0;
+                return (
+                  <div
+                    key={c.id}
+                    onClick={() => {
+                      setSelectedCampaignId(c.id);
+                      setActiveNav("campaigns");
+                    }}
+                    className="cursor-pointer p-3.5 rounded-xl border border-[#e8efea] hover:border-emerald-300 hover:bg-[#f9fcfa] transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-mono font-semibold text-slate-500">
+                          {c.code}
+                        </span>
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            c.status === "COMPLETED"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : c.status === "SENDING"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-sky-100 text-sky-700"
+                          }`}
+                        >
+                          {c.status}
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-slate-900 truncate mt-1">
+                        {c.name}
+                      </p>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {c.totalContacts.toLocaleString()} students •{" "}
+                        {new Date(c.createdAt).toLocaleString()}
+                      </p>
                     </div>
-                    <p className="text-sm font-bold text-slate-900 truncate mt-1">
-                      {c.name}
-                    </p>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      {c.totalContacts.toLocaleString()} students •{" "}
-                      {c.scheduledFor ? `Scheduled: ${c.scheduledFor}` : c.createdAt}
-                    </p>
-                  </div>
 
-                  <div className="flex items-center gap-4 shrink-0 text-xs">
-                    <div className="text-right">
-                      <p className="font-bold text-emerald-700">
-                        {c.deliveredCount.toLocaleString()}
-                      </p>
-                      <p className="text-slate-400">Delivered ({delPct}%)</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-bold text-sky-700">
-                        {c.readCount.toLocaleString()}
-                      </p>
-                      <p className="text-slate-400">Read</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-bold text-rose-600">
-                        {c.failedCount.toLocaleString()}
-                      </p>
-                      <p className="text-slate-400">Failed</p>
+                    <div className="flex items-center gap-4 shrink-0 text-xs">
+                      <div className="text-right">
+                        <p className="font-bold text-emerald-700">
+                          {c.deliveredCount.toLocaleString()}
+                        </p>
+                        <p className="text-slate-400">Delivered ({delPct}%)</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-bold text-sky-700">
+                          {c.readCount.toLocaleString()}
+                        </p>
+                        <p className="text-slate-400">Read</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-bold text-rose-600">
+                          {c.failedCount.toLocaleString()}
+                        </p>
+                        <p className="text-slate-400">Failed</p>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
-        {/* Bottom Welcome / Connection Status Card (Image 1) */}
         <section className="rounded-2xl border border-emerald-200 bg-[#eaf9f0] p-5 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-emerald-700 text-xs font-bold border border-emerald-200">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              {whatsappConnected ? "WhatsApp Session Active" : "Setup Required"}
+              {whatsappConnected
+                ? "WhatsApp Cloud API Active"
+                : "Sandbox Mode Active"}
             </div>
             <h3 className="text-lg font-extrabold text-slate-900">
               {whatsappConnected
-                ? "Ready for 20,000+ Bulk Messages"
-                : "Connect Your WhatsApp Business"}
+                ? "Connected for Live Bulk Sending"
+                : "Configure WhatsApp API Credentials"}
             </h3>
             <p className="text-xs leading-relaxed text-slate-700">
               {whatsappConnected
-                ? "Your official WhatsApp sender is linked with anti-ban throttling enabled. Upload new student spreadsheets or export full campaign reports anytime."
-                : "Link your institute WhatsApp number via QR scan or Cloud API token to start sending bulk student notices."}
+                ? "All bulk campaigns and direct inbox replies route through your connected WhatsApp Business sender."
+                : "Add your Meta WhatsApp Cloud API token & Phone Number ID in Connections to switch from sandbox testing to live delivery."}
             </p>
           </div>
 
@@ -470,17 +467,13 @@ export function DashboardView() {
             >
               {whatsappConnected ? "Manage Connection" : "Connect WhatsApp"}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                downloadAllCampaignsExcel(campaigns);
-                showToast("Downloaded full Excel summary");
-              }}
+            <a
+              href={getAllCampaignsExcelUrl()}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-emerald-200 text-xs font-semibold transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
               Export Excel
-            </button>
+            </a>
           </div>
         </section>
       </div>

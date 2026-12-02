@@ -6,101 +6,108 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
-  Sparkles,
   UploadCloud,
   X,
 } from "lucide-react";
-import { useSaasStore, type NewStudentInput } from "@/context/saas-store";
+import { useSaasStore } from "@/context/saas-store";
+import { DEFAULT_BATCH_OPTIONS } from "@/lib/constants";
 import {
   downloadSampleStudentExcelTemplate,
   normalizePhoneNumber,
 } from "@/lib/export-utils";
-import { SRI_LANKA_DISTRICTS, STUDENT_BATCHES } from "@/lib/mock-data";
+
+interface PreviewRow {
+  name: string;
+  phone: string;
+  batch: string;
+  district: string;
+}
 
 export function ImportStudentsModal() {
   const {
     isImportModalOpen,
     setImportModalOpen,
-    importStudentsBulk,
-    students,
+    importStudentsFile,
+    analytics,
+    showToast,
   } = useSaasStore();
 
-  const [fileName, setFileName] = useState<string>("");
-  const [parsedRows, setParsedRows] = useState<NewStudentInput[]>([]);
-  const [defaultBatch, setDefaultBatch] = useState<string>(STUDENT_BATCHES[0]);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [parsedPreview, setParsedPreview] = useState<PreviewRow[]>([]);
+  const [totalDetected, setTotalDetected] = useState(0);
+  const [defaultBatch, setDefaultBatch] = useState<string>(
+    DEFAULT_BATCH_OPTIONS[0],
+  );
   const [isDragging, setIsDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [summary, setSummary] = useState<{
     added: number;
     duplicates: number;
     invalid: number;
+    totalStudents: number;
   } | null>(null);
 
   if (!isImportModalOpen) return null;
 
-  const parseFile = async (file: File) => {
+  const handleFilePick = async (file: File) => {
     setSummary(null);
-    setFileName(file.name);
-    const buffer = await file.arrayBuffer();
-    const workbook = XLSX.read(buffer, { type: "array" });
-    const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-    const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, {
-      defval: "",
-    });
+    setSelectedFile(file);
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: "array" });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+        firstSheet,
+        { defval: "" },
+      );
 
-    const mapped: NewStudentInput[] = json.map((row, idx) => {
-      const entries = Object.entries(row);
-      const findCol = (keys: string[]) => {
-        const hit = entries.find(([k]) =>
-          keys.some((needle) => k.toLowerCase().includes(needle)),
-        );
-        return hit ? String(hit[1]).trim() : "";
-      };
+      setTotalDetected(json.length);
+      const preview: PreviewRow[] = json.slice(0, 6).map((row, idx) => {
+        const entries = Object.entries(row);
+        const findCol = (keys: string[]) => {
+          const hit = entries.find(([k]) =>
+            keys.some((needle) => k.toLowerCase().includes(needle)),
+          );
+          return hit ? String(hit[1]).trim() : "";
+        };
 
-      const name =
-        findCol(["name", "student"]) || `Imported Student ${idx + 1}`;
-      const phone = findCol(["phone", "mobile", "whatsapp", "tel", "number"]);
-      const batch = findCol(["batch", "class", "course"]) || defaultBatch;
-      const district = findCol(["district", "city", "branch"]) || "Colombo";
-
-      return { name, phone, batch, district };
-    });
-
-    setParsedRows(mapped);
-  };
-
-  const loadDemoBatch = (count: number) => {
-    setSummary(null);
-    setFileName(`demo-${count}-students-batch.xlsx`);
-    const demo: NewStudentInput[] = [];
-    for (let i = 0; i < count; i++) {
-      const randPhone = `077${String(5000000 + ((i * 7919) % 4999999)).padStart(7, "0")}`;
-      demo.push({
-        name: `New Student ${i + 1}`,
-        phone: randPhone,
-        batch: STUDENT_BATCHES[i % STUDENT_BATCHES.length],
-        district: SRI_LANKA_DISTRICTS[i % SRI_LANKA_DISTRICTS.length],
+        return {
+          name: findCol(["name", "student"]) || `Student ${idx + 1}`,
+          phone: findCol(["phone", "mobile", "whatsapp", "tel", "number"]),
+          batch: findCol(["batch", "class", "course"]) || defaultBatch,
+          district: findCol(["district", "city", "branch"]) || "Colombo",
+        };
       });
+      setParsedPreview(preview);
+    } catch {
+      showToast("Unable to preview spreadsheet. Try a valid .xlsx or .csv file.");
     }
-    setParsedRows(demo);
   };
 
-  const handleImportConfirm = () => {
-    if (parsedRows.length === 0) return;
-    const res = importStudentsBulk(parsedRows);
-    setSummary(res);
+  const handleImportConfirm = async () => {
+    if (!selectedFile) return;
+    setUploading(true);
+    try {
+      const res = await importStudentsFile(selectedFile, defaultBatch);
+      setSummary(res);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handleClose = () => {
     setImportModalOpen(false);
-    setParsedRows([]);
-    setFileName("");
+    setSelectedFile(null);
+    setParsedPreview([]);
+    setTotalDetected(0);
     setSummary(null);
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
       <div className="bg-white rounded-3xl border border-[#e3ece6] shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
-        {/* Header */}
         <div className="px-6 py-4 border-b border-[#eef2ef] flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
@@ -108,11 +115,11 @@ export function ImportStudentsModal() {
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Import Student Numbers (Excel / CSV)
+                Upload Student Numbers to PostgreSQL (Excel / CSV)
               </h3>
               <p className="text-xs text-slate-500">
-                Currently storing {students.length.toLocaleString()} students •
-                Auto-normalizes 07X numbers to +94
+                Currently {(analytics?.totalStudents ?? 0).toLocaleString()}{" "}
+                students stored • Supports 20,000+ rows per upload
               </p>
             </div>
           </div>
@@ -125,48 +132,35 @@ export function ImportStudentsModal() {
           </button>
         </div>
 
-        {/* Body */}
         <div className="p-6 overflow-y-auto space-y-5">
-          {/* Template & Quick Demo Controls */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-[#f7faf8] border border-[#e5ece8] rounded-2xl p-3.5">
             <div className="flex items-center gap-2 text-xs text-slate-600">
               <span className="font-semibold text-slate-800">
                 Default Batch:
               </span>
-              <select
+              <input
                 value={defaultBatch}
                 onChange={(e) => setDefaultBatch(e.target.value)}
+                list="import-batch-list"
                 className="px-2.5 py-1 rounded-lg bg-white border border-[#dce6e0] text-xs font-medium text-slate-800"
-              >
-                {STUDENT_BATCHES.map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
+              />
+              <datalist id="import-batch-list">
+                {DEFAULT_BATCH_OPTIONS.map((b) => (
+                  <option key={b} value={b} />
                 ))}
-              </select>
+              </datalist>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={downloadSampleStudentExcelTemplate}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#dce6e0] hover:bg-slate-50 text-xs font-semibold text-slate-700"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Sample .xlsx
-              </button>
-              <button
-                type="button"
-                onClick={() => loadDemoBatch(1000)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-xs font-semibold text-emerald-700"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Test with 1,000 Demo Students
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={downloadSampleStudentExcelTemplate}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#dce6e0] hover:bg-slate-50 text-xs font-semibold text-slate-700"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download Sample .xlsx Template
+            </button>
           </div>
 
-          {/* Drag & Drop Dropzone */}
           <label
             onDragOver={(e) => {
               e.preventDefault();
@@ -177,7 +171,7 @@ export function ImportStudentsModal() {
               e.preventDefault();
               setIsDragging(false);
               const f = e.dataTransfer.files?.[0];
-              if (f) void parseFile(f);
+              if (f) void handleFilePick(f);
             }}
             className={`block cursor-pointer rounded-2xl border-2 border-dashed p-8 text-center transition-all ${
               isDragging
@@ -191,46 +185,45 @@ export function ImportStudentsModal() {
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) void parseFile(f);
+                if (f) void handleFilePick(f);
               }}
             />
             <div className="w-12 h-12 rounded-2xl bg-emerald-100/80 text-emerald-700 flex items-center justify-center mx-auto mb-3">
               <UploadCloud className="w-6 h-6" />
             </div>
             <p className="text-sm font-bold text-slate-900">
-              {fileName
-                ? `Loaded: ${fileName}`
+              {selectedFile
+                ? `Selected: ${selectedFile.name}`
                 : "Drop your Excel (.xlsx, .xls) or CSV file here"}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Supports up to 20,000+ rows per upload • Columns: Name, Phone,
-              Batch, District
+              Uploaded directly to NestJS & Supabase PostgreSQL • Columns: Name,
+              Phone, Batch, District
             </p>
           </label>
 
-          {/* Summary Banner */}
           {summary && (
             <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex items-center gap-3 text-sm text-emerald-900">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
               <div>
                 <p className="font-bold">
-                  Successfully added {summary.added.toLocaleString()} students
-                  to the database!
+                  Saved {summary.added.toLocaleString()} new students to
+                  Supabase PostgreSQL!
                 </p>
                 <p className="text-xs text-emerald-700 mt-0.5">
                   {summary.duplicates} duplicates skipped • {summary.invalid}{" "}
-                  flagged for invalid format
+                  invalid format • Total DB:{" "}
+                  {summary.totalStudents.toLocaleString()}
                 </p>
               </div>
             </div>
           )}
 
-          {/* Preview Table */}
-          {parsedRows.length > 0 && (
+          {parsedPreview.length > 0 && (
             <div className="border border-[#e5ece8] rounded-2xl overflow-hidden">
               <div className="px-4 py-2.5 bg-[#f7faf8] border-b border-[#e5ece8] flex items-center justify-between text-xs">
                 <span className="font-bold text-slate-800">
-                  Preview ({parsedRows.length.toLocaleString()} rows detected)
+                  Preview ({totalDetected.toLocaleString()} rows detected)
                 </span>
                 <span className="text-slate-500">Showing first 6 rows</span>
               </div>
@@ -246,7 +239,7 @@ export function ImportStudentsModal() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {parsedRows.slice(0, 6).map((row, idx) => {
+                    {parsedPreview.map((row, idx) => {
                       const norm = normalizePhoneNumber(row.phone);
                       return (
                         <tr key={idx}>
@@ -283,7 +276,6 @@ export function ImportStudentsModal() {
           )}
         </div>
 
-        {/* Footer */}
         <div className="px-6 py-4 border-t border-[#eef2ef] bg-[#fafdfb] flex items-center justify-end gap-2.5">
           <button
             type="button"
@@ -295,11 +287,13 @@ export function ImportStudentsModal() {
           {!summary && (
             <button
               type="button"
-              disabled={parsedRows.length === 0}
-              onClick={handleImportConfirm}
+              disabled={!selectedFile || uploading}
+              onClick={() => void handleImportConfirm()}
               className="px-5 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold shadow-xs transition-colors"
             >
-              Import {parsedRows.length > 0 ? parsedRows.length.toLocaleString() : ""} Students
+              {uploading
+                ? "Uploading to Database..."
+                : `Upload ${totalDetected > 0 ? totalDetected.toLocaleString() : ""} Students`}
             </button>
           )}
         </div>

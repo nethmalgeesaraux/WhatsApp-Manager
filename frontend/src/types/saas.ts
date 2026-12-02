@@ -8,7 +8,7 @@ export type NavSection =
   | "connections"
   | "settings";
 
-export type StudentStatus = "Valid" | "Opted-Out" | "Invalid";
+export type StudentStatus = "VALID" | "OPTED_OUT" | "INVALID";
 
 export interface Student {
   id: string;
@@ -18,11 +18,16 @@ export interface Student {
   batch: string;
   district: string;
   status: StudentStatus;
-  lastMessagedAt: string;
-  tags: string[];
+  lastMessagedAt: string | null;
+  createdAt: string;
 }
 
-export type MessageDeliveryStatus = "Sent" | "Delivered" | "Read" | "Failed";
+export type MessageDeliveryStatus =
+  | "QUEUED"
+  | "SENT"
+  | "DELIVERED"
+  | "READ"
+  | "FAILED";
 
 export interface CampaignRecipientLog {
   id: string;
@@ -35,7 +40,7 @@ export interface CampaignRecipientLog {
   errorReason?: string;
 }
 
-export type CampaignStatus = "Completed" | "Sending" | "Scheduled" | "Draft";
+export type CampaignStatus = "COMPLETED" | "SENDING" | "SCHEDULED" | "DRAFT";
 
 export interface Campaign {
   id: string;
@@ -43,8 +48,8 @@ export interface Campaign {
   name: string;
   status: CampaignStatus;
   createdAt: string;
-  scheduledFor?: string;
-  completedAt?: string;
+  scheduledFor?: string | null;
+  completedAt?: string | null;
   audienceTags: string[];
   totalContacts: number;
   sentCount: number;
@@ -54,19 +59,19 @@ export interface Campaign {
   failedCount: number;
   templateName: string;
   messageBody: string;
-  headerImageLabel?: string;
-  ctaLabel?: string;
-  recipients: CampaignRecipientLog[];
+  headerImageLabel?: string | null;
+  ctaLabel?: string | null;
+  recipients?: CampaignRecipientLog[];
 }
 
 export interface MessageTemplate {
   id: string;
   name: string;
-  category: "Academic" | "Exam Alert" | "Reminder" | "Fee Notice" | "Results";
-  status: "Approved" | "Pending";
+  category: string;
+  status: "APPROVED" | "PENDING";
   body: string;
-  ctaLabel?: string;
-  headerImageLabel?: string;
+  ctaLabel?: string | null;
+  headerImageLabel?: string | null;
   usedCount: number;
 }
 
@@ -75,7 +80,7 @@ export interface ChatMessage {
   sender: "admin" | "student";
   text: string;
   time: string;
-  status?: MessageDeliveryStatus;
+  status?: string;
 }
 
 export interface Conversation {
@@ -97,4 +102,51 @@ export interface DailyActivityPoint {
   delivered: number;
   read: number;
   failed: number;
+}
+
+export interface AnalyticsOverview {
+  totalStudents: number;
+  validStudents: number;
+  optedOutStudents: number;
+  invalidStudents: number;
+  totalCampaigns: number;
+  sendingCampaigns: number;
+  scheduledCampaigns: number;
+  directMessageCount: number;
+  totalSent: number;
+  totalDelivered: number;
+  totalRead: number;
+  totalReplied: number;
+  totalFailed: number;
+  deliveryRate: number;
+  readRate: number;
+  successRate: number;
+  activitySeries: DailyActivityPoint[];
+}
+
+export interface StudentsListResponse {
+  items: Student[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  stats: {
+    total: number;
+    valid: number;
+    optedOut: number;
+    invalid: number;
+  };
+  batches: Array<{ name: string; count: number }>;
+}
+
+export interface WorkspaceConfig {
+  id: string;
+  instituteName: string;
+  connectedPhone: string;
+  whatsappConnected: boolean;
+  connectionMode: string;
+  whatsappPhoneNumberId: string;
+  hasAccessToken: boolean;
+  countryPrefix: string;
+  rateLimitPerMinute: number;
 }

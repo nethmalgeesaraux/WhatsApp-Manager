@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -16,15 +16,18 @@ import {
   X,
 } from "lucide-react";
 import { useSaasStore } from "@/context/saas-store";
-import { downloadStudentsCsv } from "@/lib/export-utils";
-import { SRI_LANKA_DISTRICTS, STUDENT_BATCHES } from "@/lib/mock-data";
-import type { StudentStatus } from "@/types/saas";
+import { fetchStudents, getStudentsExportUrl } from "@/lib/api-client";
+import {
+  DEFAULT_BATCH_OPTIONS,
+  SRI_LANKA_DISTRICTS,
+} from "@/lib/constants";
+import type { Student, StudentsListResponse, StudentStatus } from "@/types/saas";
 
 const PAGE_SIZE = 25;
 
 export function ContactsView() {
   const {
-    students,
+    contactsRefreshKey,
     setImportModalOpen,
     addStudent,
     openChatWithStudent,
@@ -33,52 +36,75 @@ export function ContactsView() {
   } = useSaasStore();
 
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [batchFilter, setBatchFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState<"All" | StudentStatus>("All");
   const [page, setPage] = useState(1);
+  const [data, setData] = useState<StudentsListResponse | null>(null);
+  const [loadedKey, setLoadedKey] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isAddOpen, setIsAddOpen] = useState(false);
 
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
-  const [newBatch, setNewBatch] = useState<string>(STUDENT_BATCHES[0]);
+  const [newBatch, setNewBatch] = useState<string>(DEFAULT_BATCH_OPTIONS[0]);
   const [newDistrict, setNewDistrict] = useState<string>(SRI_LANKA_DISTRICTS[0]);
+  const [saving, setSaving] = useState(false);
 
-  const counts = useMemo(() => {
-    let valid = 0;
-    let optedOut = 0;
-    let invalid = 0;
-    for (const s of students) {
-      if (s.status === "Valid") valid++;
-      else if (s.status === "Opted-Out") optedOut++;
-      else invalid++;
-    }
-    return { valid, optedOut, invalid };
-  }, [students]);
+  const queryKey = `${debouncedSearch}|${batchFilter}|${statusFilter}|${page}|${contactsRefreshKey}`;
+  const loading = loadedKey !== queryKey;
 
-  const filteredStudents = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return students.filter((s) => {
-      if (batchFilter !== "All" && s.batch !== batchFilter) return false;
-      if (statusFilter !== "All" && s.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        s.name.toLowerCase().includes(q) ||
-        s.phone.toLowerCase().includes(q) ||
-        s.studentCode.toLowerCase().includes(q) ||
-        s.district.toLowerCase().includes(q) ||
-        s.batch.toLowerCase().includes(q)
-      );
-    });
-  }, [students, search, batchFilter, statusFilter]);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 220);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredStudents.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchStudents({
+      search: debouncedSearch,
+      batch: batchFilter,
+      status: statusFilter,
+      page,
+      pageSize: PAGE_SIZE,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setData(res);
+          setLoadedKey(queryKey);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLoadedKey(queryKey);
+          showToast(
+            err instanceof Error ? err.message : "Failed to load students",
+          );
+        }
+      });
 
-  const pageRows = useMemo(() => {
-    const start = (safePage - 1) * PAGE_SIZE;
-    return filteredStudents.slice(start, start + PAGE_SIZE);
-  }, [filteredStudents, safePage]);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    debouncedSearch,
+    batchFilter,
+    statusFilter,
+    page,
+    contactsRefreshKey,
+    queryKey,
+    showToast,
+  ]);
+
+  const pageRows: Student[] = data?.items ?? [];
+  const totalPages = data?.totalPages ?? 1;
+  const stats = data?.stats ?? { total: 0, valid: 0, optedOut: 0, invalid: 0 };
+  const batchNames = Array.from(
+    new Set([
+      ...DEFAULT_BATCH_OPTIONS,
+      ...(data?.batches ?? []).map((b) => b.name),
+    ]),
+  );
 
   const toggleRow = (id: string) => {
     setSelectedIds((prev) => {
@@ -102,18 +128,25 @@ export function ContactsView() {
     });
   };
 
-  const handleAddSingle = (e: React.FormEvent) => {
+  const handleAddSingle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newPhone.trim()) return;
-    addStudent({
-      name: newName,
-      phone: newPhone,
-      batch: newBatch,
-      district: newDistrict,
-    });
-    setNewName("");
-    setNewPhone("");
-    setIsAddOpen(false);
+    setSaving(true);
+    try {
+      await addStudent({
+        name: newName,
+        phone: newPhone,
+        batch: newBatch,
+        district: newDistrict,
+      });
+      setNewName("");
+      setNewPhone("");
+      setIsAddOpen(false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not add student");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -126,7 +159,7 @@ export function ContactsView() {
               Total Student Numbers
             </p>
             <p className="text-2xl font-extrabold text-slate-900 mt-1">
-              {students.length.toLocaleString()}
+              {stats.total.toLocaleString()}
             </p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -140,7 +173,7 @@ export function ContactsView() {
               Valid WhatsApp Ready
             </p>
             <p className="text-2xl font-extrabold text-emerald-700 mt-1">
-              {counts.valid.toLocaleString()}
+              {stats.valid.toLocaleString()}
             </p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -152,7 +185,7 @@ export function ContactsView() {
           <div>
             <p className="text-xs font-semibold text-slate-500">Opted-Out</p>
             <p className="text-2xl font-extrabold text-amber-600 mt-1">
-              {counts.optedOut.toLocaleString()}
+              {stats.optedOut.toLocaleString()}
             </p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-xs font-bold">
@@ -166,7 +199,7 @@ export function ContactsView() {
               Invalid / Unregistered
             </p>
             <p className="text-2xl font-extrabold text-rose-600 mt-1">
-              {counts.invalid.toLocaleString()}
+              {stats.invalid.toLocaleString()}
             </p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center text-xs font-bold">
@@ -214,7 +247,7 @@ export function ContactsView() {
               className="px-3 py-2.5 text-xs font-semibold text-slate-700 bg-[#f7faf8] border border-[#dce6e0] rounded-xl focus:outline-none focus:border-emerald-500"
             >
               <option value="All">All Batches</option>
-              {STUDENT_BATCHES.map((b) => (
+              {batchNames.map((b) => (
                 <option key={b} value={b}>
                   {b}
                 </option>
@@ -230,29 +263,24 @@ export function ContactsView() {
               className="px-3 py-2.5 text-xs font-semibold text-slate-700 bg-[#f7faf8] border border-[#dce6e0] rounded-xl focus:outline-none focus:border-emerald-500"
             >
               <option value="All">All Statuses</option>
-              <option value="Valid">Valid</option>
-              <option value="Opted-Out">Opted-Out</option>
-              <option value="Invalid">Invalid</option>
+              <option value="VALID">Valid</option>
+              <option value="OPTED_OUT">Opted-Out</option>
+              <option value="INVALID">Invalid</option>
             </select>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                downloadStudentsCsv(
-                  filteredStudents.slice(0, 5000),
-                  "filtered-students.csv",
-                );
-                showToast(
-                  `Exported ${Math.min(filteredStudents.length, 5000).toLocaleString()} student records to CSV`,
-                );
-              }}
+            <a
+              href={getStudentsExportUrl({
+                search: debouncedSearch,
+                batch: batchFilter,
+                status: statusFilter,
+              })}
               className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#dce6e0] bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
             >
               <Download className="w-3.5 h-3.5" />
               Export CSV
-            </button>
+            </a>
 
             <button
               type="button"
@@ -274,14 +302,13 @@ export function ContactsView() {
           </div>
         </div>
 
-        {/* Selection / Filtered Broadcast Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#eef2ef] text-xs">
           <p className="text-slate-600">
             Showing{" "}
             <span className="font-bold text-slate-900">
-              {filteredStudents.length.toLocaleString()}
+              {(data?.total ?? 0).toLocaleString()}
             </span>{" "}
-            matching students
+            matching students in PostgreSQL
             {selectedIds.size > 0 && (
               <span className="ml-2 text-emerald-700 font-semibold">
                 ({selectedIds.size} selected)
@@ -289,38 +316,22 @@ export function ContactsView() {
             )}
           </p>
 
-          <div className="flex items-center gap-2">
-            {selectedIds.size > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  const chosen = students.filter((s) => selectedIds.has(s.id));
-                  openCampaignWithStudents(
-                    chosen,
-                    `${chosen.length} Selected Students`,
-                  );
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
-              >
-                <Send className="w-3.5 h-3.5" />
-                Campaign to {selectedIds.size} Selected
-              </button>
-            )}
-
+          {selectedIds.size > 0 && (
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                const chosen = pageRows.filter((s) => selectedIds.has(s.id));
                 openCampaignWithStudents(
-                  filteredStudents.filter((s) => s.status === "Valid"),
-                  batchFilter === "All" ? "Filtered Students" : batchFilter,
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold hover:bg-emerald-100"
+                  chosen,
+                  `${chosen.length} Selected Students`,
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
             >
               <Send className="w-3.5 h-3.5" />
-              Send Campaign to Filtered ({filteredStudents.length.toLocaleString()})
+              Campaign to {selectedIds.size} Selected
             </button>
-          </div>
+          )}
         </div>
       </div>
 
@@ -351,13 +362,28 @@ export function ContactsView() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#eef2ef]">
-              {pageRows.length === 0 ? (
+              {loading ? (
                 <tr>
                   <td
                     colSpan={8}
                     className="px-6 py-12 text-center text-sm text-slate-500"
                   >
-                    No students matched your search or filter criteria.
+                    Loading students from Supabase PostgreSQL...
+                  </td>
+                </tr>
+              ) : pageRows.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="px-6 py-12 text-center text-sm text-slate-500 space-y-2"
+                  >
+                    <p className="font-semibold text-slate-700">
+                      No students found in database.
+                    </p>
+                    <p className="text-xs">
+                      Click &ldquo;Upload Excel / CSV&rdquo; or &ldquo;Add
+                      Student&rdquo; to insert your real student phone numbers.
+                    </p>
                   </td>
                 </tr>
               ) : (
@@ -391,9 +417,9 @@ export function ContactsView() {
                     <td className="px-4 py-3">
                       <span
                         className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                          s.status === "Valid"
+                          s.status === "VALID"
                             ? "bg-emerald-100 text-emerald-700"
-                            : s.status === "Opted-Out"
+                            : s.status === "OPTED_OUT"
                               ? "bg-amber-100 text-amber-800"
                               : "bg-rose-100 text-rose-700"
                         }`}
@@ -402,12 +428,14 @@ export function ContactsView() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-500">
-                      {s.lastMessagedAt}
+                      {s.lastMessagedAt
+                        ? new Date(s.lastMessagedAt).toLocaleString()
+                        : "Never"}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <button
                         type="button"
-                        onClick={() => openChatWithStudent(s)}
+                        onClick={() => void openChatWithStudent(s)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white text-xs font-semibold transition-colors"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
@@ -421,20 +449,19 @@ export function ContactsView() {
           </table>
         </div>
 
-        {/* Pagination */}
         <div className="px-5 py-3.5 border-t border-[#eef2ef] bg-[#fafdfb] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
           <span>
-            Page <strong className="text-slate-900">{safePage}</strong> of{" "}
+            Page <strong className="text-slate-900">{page}</strong> of{" "}
             <strong className="text-slate-900">
               {totalPages.toLocaleString()}
             </strong>{" "}
-            ({filteredStudents.length.toLocaleString()} records)
+            ({(data?.total ?? 0).toLocaleString()} records)
           </span>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={safePage <= 1}
+              disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#dce6e0] bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold"
             >
@@ -443,7 +470,7 @@ export function ContactsView() {
             </button>
             <button
               type="button"
-              disabled={safePage >= totalPages}
+              disabled={page >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#dce6e0] bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold"
             >
@@ -458,7 +485,7 @@ export function ContactsView() {
       {isAddOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
           <form
-            onSubmit={handleAddSingle}
+            onSubmit={(e) => void handleAddSingle(e)}
             className="bg-white rounded-2xl border border-[#e3ece6] shadow-2xl w-full max-w-md p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -507,17 +534,17 @@ export function ContactsView() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Batch / Class
                   </label>
-                  <select
+                  <input
                     value={newBatch}
                     onChange={(e) => setNewBatch(e.target.value)}
+                    list="batch-suggestions"
                     className="w-full px-3 py-2 rounded-xl border border-[#dce6e0] bg-white text-xs font-medium"
-                  >
-                    {STUDENT_BATCHES.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
+                  />
+                  <datalist id="batch-suggestions">
+                    {batchNames.map((b) => (
+                      <option key={b} value={b} />
                     ))}
-                  </select>
+                  </datalist>
                 </div>
 
                 <div>
@@ -549,9 +576,10 @@ export function ContactsView() {
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-xs font-semibold"
+                disabled={saving}
+                className="px-4 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] disabled:opacity-50 text-white text-xs font-semibold"
               >
-                Save Student
+                {saving ? "Saving..." : "Save Student"}
               </button>
             </div>
           </form>

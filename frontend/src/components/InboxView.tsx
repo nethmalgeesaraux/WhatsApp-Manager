@@ -1,22 +1,26 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { CheckCheck, Search, Send, Sparkles } from "lucide-react";
 import { useSaasStore } from "@/context/saas-store";
+import { fetchStudents } from "@/lib/api-client";
 import { resolveTemplateVariables } from "@/components/WhatsAppPhonePreview";
+import type { Student } from "@/types/saas";
 
 export function InboxView() {
   const {
     conversations,
     activeConversationId,
     setActiveConversationId,
-    students,
     templates,
     sendDirectMessage,
+    showToast,
   } = useSaasStore();
 
   const [convSearch, setConvSearch] = useState("");
   const [draft, setDraft] = useState("");
+  const [dbMatches, setDbMatches] = useState<Student[]>([]);
+  const [sending, setSending] = useState(false);
 
   const activeConv = useMemo(
     () =>
@@ -36,47 +40,52 @@ export function InboxView() {
     );
   }, [conversations, convSearch]);
 
-  const matchedStudentsOutsideInbox = useMemo(() => {
-    const q = convSearch.trim().toLowerCase();
-    if (q.length < 2) return [];
-    const existingPhones = new Set(conversations.map((c) => c.phone));
-    const list = [];
-    for (let i = 0; i < students.length && list.length < 5; i++) {
-      const s = students[i];
-      if (existingPhones.has(s.phone)) continue;
-      if (
-        s.name.toLowerCase().includes(q) ||
-        s.phone.toLowerCase().includes(q) ||
-        s.studentCode.toLowerCase().includes(q)
-      ) {
-        list.push(s);
+  useEffect(() => {
+    const q = convSearch.trim();
+    const existingIds = new Set(conversations.map((c) => c.studentId));
+    const timer = setTimeout(() => {
+      if (q.length < 2) {
+        setDbMatches([]);
+        return;
       }
-    }
-    return list;
-  }, [convSearch, conversations, students]);
+      void fetchStudents({ search: q, page: 1, pageSize: 6 })
+        .then((res) =>
+          setDbMatches(res.items.filter((s) => !existingIds.has(s.id))),
+        )
+        .catch(() => setDbMatches([]));
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [convSearch, conversations]);
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.trim() || !activeConv) return;
-    const studentObj =
-      students.find((s) => s.id === activeConv.studentId) ?? {
-        id: activeConv.studentId,
-        studentCode: activeConv.studentCode,
-        name: activeConv.studentName,
-        phone: activeConv.phone,
-        batch: activeConv.batch,
-        district: "Colombo",
-        status: "Valid" as const,
-        lastMessagedAt: "Just now",
-        tags: [],
-      };
-    sendDirectMessage(studentObj, draft.trim());
-    setDraft("");
+    if (!draft.trim() || !activeConv || sending) return;
+    setSending(true);
+    try {
+      await sendDirectMessage(
+        {
+          id: activeConv.studentId,
+          studentCode: activeConv.studentCode,
+          name: activeConv.studentName,
+          phone: activeConv.phone,
+          batch: activeConv.batch,
+          district: "",
+          status: "VALID",
+          lastMessagedAt: null,
+          createdAt: "",
+        },
+        draft.trim(),
+      );
+      setDraft("");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to send message");
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
     <div className="bg-white rounded-2xl border border-[#e5ece8] overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[620px]">
-      {/* Left Conversations List */}
       <div className="lg:col-span-4 border-r border-[#e5ece8] flex flex-col">
         <div className="p-4 border-b border-[#eef2ef] space-y-3">
           <h3 className="text-sm font-bold text-slate-900">
@@ -94,62 +103,69 @@ export function InboxView() {
         </div>
 
         <div className="flex-1 overflow-y-auto divide-y divide-[#f1f5f3]">
-          {filteredConversations.map((c) => {
-            const active = activeConv?.id === c.id;
-            const lastMsg = c.messages[c.messages.length - 1];
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setActiveConversationId(c.id)}
-                className={`w-full text-left p-3.5 flex items-start gap-3 transition-colors ${
-                  active ? "bg-emerald-50/75" : "hover:bg-[#f8fbf9]"
-                }`}
-              >
-                <div className="w-10 h-10 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
-                  {c.studentName
-                    .split(" ")
-                    .map((n) => n[0])
-                    .join("")
-                    .slice(0, 2)}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-bold text-slate-900 truncate">
-                      {c.studentName}
-                    </p>
-                    <span className="text-[10px] text-slate-400 shrink-0">
-                      {c.lastTime}
-                    </span>
+          {filteredConversations.length === 0 && dbMatches.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500">
+              No conversations yet. Search a student above or click
+              &ldquo;Message&rdquo; from Contacts.
+            </div>
+          ) : (
+            filteredConversations.map((c) => {
+              const active = activeConv?.id === c.id;
+              const lastMsg = c.messages[c.messages.length - 1];
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setActiveConversationId(c.id)}
+                  className={`w-full text-left p-3.5 flex items-start gap-3 transition-colors ${
+                    active ? "bg-emerald-50/75" : "hover:bg-[#f8fbf9]"
+                  }`}
+                >
+                  <div className="w-10 h-10 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                    {c.studentName
+                      .split(" ")
+                      .map((n) => n[0])
+                      .join("")
+                      .slice(0, 2)}
                   </div>
-                  <p className="text-[11px] font-mono text-slate-500">
-                    {c.phone}
-                  </p>
-                  <p className="text-xs text-slate-600 truncate mt-1">
-                    {lastMsg ? lastMsg.text : "Start a new conversation"}
-                  </p>
-                </div>
-                {c.unread > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-[#16a34a] text-white text-[10px] font-bold">
-                    {c.unread}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-bold text-slate-900 truncate">
+                        {c.studentName}
+                      </p>
+                      <span className="text-[10px] text-slate-400 shrink-0">
+                        {c.lastTime}
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-mono text-slate-500">
+                      {c.phone}
+                    </p>
+                    <p className="text-xs text-slate-600 truncate mt-1">
+                      {lastMsg ? lastMsg.text : "Start a new conversation"}
+                    </p>
+                  </div>
+                  {c.unread > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#16a34a] text-white text-[10px] font-bold">
+                      {c.unread}
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
 
-          {matchedStudentsOutsideInbox.length > 0 && (
+          {dbMatches.length > 0 && (
             <div className="p-3 bg-[#f7faf8]">
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">
-                Start Chat from 20k Database
+                Start Chat from PostgreSQL
               </p>
               <div className="space-y-1.5">
-                {matchedStudentsOutsideInbox.map((s) => (
+                {dbMatches.map((s) => (
                   <button
                     key={s.id}
                     type="button"
                     onClick={() => {
-                      sendDirectMessage(
+                      void sendDirectMessage(
                         s,
                         `Hi ${s.name} 👋 Checking in regarding your ${s.batch} class.`,
                       );
@@ -174,7 +190,6 @@ export function InboxView() {
         </div>
       </div>
 
-      {/* Right Chat Thread */}
       <div className="lg:col-span-8 flex flex-col">
         {activeConv ? (
           <>
@@ -200,14 +215,15 @@ export function InboxView() {
                 </div>
               </div>
               <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">
-                WhatsApp Active
+                WhatsApp Ready
               </span>
             </div>
 
             <div className="flex-1 wa-chat-wallpaper p-5 space-y-3 overflow-y-auto max-h-[430px]">
               {activeConv.messages.length === 0 ? (
                 <div className="mx-auto w-fit px-4 py-2 rounded-xl bg-white/90 text-xs text-slate-600 shadow-xs">
-                  Send a direct WhatsApp message to {activeConv.studentName} below.
+                  Send a direct WhatsApp message to {activeConv.studentName}{" "}
+                  below.
                 </div>
               ) : (
                 activeConv.messages.map((m) => (
@@ -239,7 +255,6 @@ export function InboxView() {
               )}
             </div>
 
-            {/* Quick Template Chips */}
             <div className="px-4 py-2 bg-[#f8fbf9] border-t border-[#e5ece8] flex items-center gap-2 overflow-x-auto">
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 shrink-0">
                 <Sparkles className="w-3 h-3 text-emerald-600" />
@@ -267,7 +282,7 @@ export function InboxView() {
             </div>
 
             <form
-              onSubmit={handleSend}
+              onSubmit={(e) => void handleSend(e)}
               className="p-3.5 bg-white border-t border-[#e5ece8] flex items-center gap-2.5"
             >
               <input
@@ -278,14 +293,20 @@ export function InboxView() {
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-sm font-semibold shadow-xs"
+                disabled={sending || !draft.trim()}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] disabled:opacity-50 text-white text-sm font-semibold shadow-xs"
               >
                 <Send className="w-4 h-4" />
-                Send
+                {sending ? "Sending..." : "Send"}
               </button>
             </form>
           </>
-        ) : null}
+        ) : (
+          <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-slate-500">
+            Select a student conversation or search a student in Contacts to
+            start messaging.
+          </div>
+        )}
       </div>
     </div>
   );

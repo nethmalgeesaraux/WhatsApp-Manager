@@ -8,7 +8,16 @@ interface MessageActivityChartProps {
 }
 
 export function MessageActivityChart({ data }: MessageActivityChartProps) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(data.length - 1);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  if (data.length === 0) {
+    return (
+      <div className="rounded-2xl border border-dashed border-[#dce6e0] bg-[#fafdfb] p-8 text-center text-xs text-slate-500">
+        No message activity recorded yet. Launch a campaign to populate daily
+        charts.
+      </div>
+    );
+  }
 
   const width = 760;
   const height = 250;
@@ -21,7 +30,7 @@ export function MessageActivityChart({ data }: MessageActivityChartProps) {
   const plotH = height - padTop - padBottom;
 
   const maxVal = Math.max(
-    1000,
+    10,
     ...data.map((d) => Math.ceil(d.sent * 1.15)),
   );
 
@@ -45,7 +54,9 @@ export function MessageActivityChart({ data }: MessageActivityChartProps) {
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((r) => Math.round(maxVal * r));
 
   const activePoint =
-    hoverIdx !== null && data[hoverIdx] ? data[hoverIdx] : data[data.length - 1];
+    hoverIdx !== null && data[hoverIdx]
+      ? data[hoverIdx]
+      : data[data.length - 1];
 
   return (
     <div className="w-full">
@@ -55,7 +66,7 @@ export function MessageActivityChart({ data }: MessageActivityChartProps) {
             Message Activity
           </h3>
           <p className="text-xs text-slate-500">
-            Daily bulk WhatsApp volume across active student campaigns
+            Daily bulk WhatsApp volume from PostgreSQL
           </p>
         </div>
 
@@ -91,11 +102,10 @@ export function MessageActivityChart({ data }: MessageActivityChartProps) {
             </linearGradient>
           </defs>
 
-          {/* Horizontal Grid Lines */}
-          {yTicks.map((tick) => {
+          {yTicks.map((tick, idx) => {
             const y = getY(tick);
             return (
-              <g key={tick}>
+              <g key={`${tick}-${idx}`}>
                 <line
                   x1={padLeft}
                   y1={y}
@@ -116,10 +126,8 @@ export function MessageActivityChart({ data }: MessageActivityChartProps) {
             );
           })}
 
-          {/* Shaded Green Area (Image 3 style) */}
           <polygon points={areaPoints} fill="url(#waAreaGrad)" />
 
-          {/* Green Line */}
           <polyline
             fill="none"
             stroke="#16a34a"
@@ -129,14 +137,13 @@ export function MessageActivityChart({ data }: MessageActivityChartProps) {
             points={linePoints}
           />
 
-          {/* Data Points & Labels */}
           {data.map((d, i) => {
             const cx = getX(i);
             const cy = getY(d.sent);
             const isActive = hoverIdx === i;
             return (
               <g
-                key={d.dateLabel}
+                key={`${d.dateLabel}-${i}`}
                 className="cursor-pointer"
                 onMouseEnter={() => setHoverIdx(i)}
               >

@@ -16,6 +16,9 @@ export class PrismaService
 
     const adapter = new PrismaPg({
       connectionString,
+      ssl: connectionString.includes('supabase')
+        ? { rejectUnauthorized: false }
+        : undefined,
     });
 
     super({ adapter });
