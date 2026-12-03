@@ -23,6 +23,102 @@ interface PreviewRow {
   district: string;
 }
 
+const HEADER_NEEDLES = [
+  "name",
+  "student",
+  "phone",
+  "mobile",
+  "whatsapp",
+  "tel",
+  "contact",
+  "number",
+  "batch",
+  "class",
+  "course",
+  "district",
+  "city",
+  "branch",
+];
+
+function cellToText(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const rounded = Math.round(value);
+    if (Math.abs(value - rounded) < 1e-6) return String(rounded);
+    return String(value);
+  }
+  return String(value).trim();
+}
+
+function looksLikePhone(value: string): boolean {
+  const digits = value.replace(/\D/g, "");
+  return digits.length >= 9 && digits.length <= 15;
+}
+
+function parseSpreadsheetRows(buffer: ArrayBuffer): PreviewRow[] {
+  const workbook = XLSX.read(buffer, { type: "array" });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    defval: "",
+    raw: true,
+    blankrows: false,
+  });
+  const rows = matrix
+    .map((row) => (Array.isArray(row) ? row.map(cellToText) : []))
+    .filter((row) => row.some((cell) => cell !== ""));
+
+  const labeled = rows[0]?.some((cell) => {
+    const lower = cell.toLowerCase();
+    return (
+      lower !== "" &&
+      !looksLikePhone(cell) &&
+      HEADER_NEEDLES.some((needle) => lower.includes(needle))
+    );
+  });
+
+  if (!labeled) {
+    return rows
+      .map((row) => ({
+        name: "",
+        phone: row.find((cell) => looksLikePhone(cell)) || row.find((cell) => cell) || "",
+        batch: "",
+        district: "",
+      }))
+      .filter((row) => row.phone !== "");
+  }
+
+  const headers = rows[0].map((cell) => cell.toLowerCase());
+  const indexOf = (needles: string[]) =>
+    headers.findIndex((header) =>
+      needles.some((needle) => header.includes(needle)),
+    );
+  const nameIdx = indexOf(["name", "student"]);
+  const phoneIdx = indexOf([
+    "phone",
+    "mobile",
+    "whatsapp",
+    "tel",
+    "contact",
+    "number",
+  ]);
+  const batchIdx = indexOf(["batch", "class", "course"]);
+  const districtIdx = indexOf(["district", "city", "branch"]);
+
+  return rows
+    .slice(1)
+    .map((row) => ({
+      name: nameIdx >= 0 ? row[nameIdx] || "" : "",
+      phone:
+        phoneIdx >= 0
+          ? row[phoneIdx] || ""
+          : row.find((cell) => looksLikePhone(cell)) || "",
+      batch: batchIdx >= 0 ? row[batchIdx] || "" : "",
+      district: districtIdx >= 0 ? row[districtIdx] || "" : "",
+    }))
+    .filter((row) => row.phone !== "" || row.name !== "");
+}
+
 export function ImportStudentsModal() {
   const {
     isImportModalOpen,
@@ -35,9 +131,7 @@ export function ImportStudentsModal() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [parsedPreview, setParsedPreview] = useState<PreviewRow[]>([]);
   const [totalDetected, setTotalDetected] = useState(0);
-  const [defaultBatch, setDefaultBatch] = useState<string>(
-    DEFAULT_BATCH_OPTIONS[0],
-  );
+  const [defaultBatch, setDefaultBatch] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [summary, setSummary] = useState<{
@@ -53,39 +147,19 @@ export function ImportStudentsModal() {
     setSummary(null);
     setSelectedFile(file);
     try {
-      const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: "array" });
-      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-      const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(
-        firstSheet,
-        { defval: "" },
-      );
-
-      setTotalDetected(json.length);
-      const preview: PreviewRow[] = json.slice(0, 6).map((row, idx) => {
-        const entries = Object.entries(row);
-        const findCol = (keys: string[]) => {
-          const hit = entries.find(([k]) =>
-            keys.some((needle) => k.toLowerCase().includes(needle)),
-          );
-          return hit ? String(hit[1]).trim() : "";
-        };
-
-        return {
-          name: findCol(["name", "student"]) || `Student ${idx + 1}`,
-          phone: findCol(["phone", "mobile", "whatsapp", "tel", "number"]),
-          batch: findCol(["batch", "class", "course"]) || defaultBatch,
-          district: findCol(["district", "city", "branch"]) || "Colombo",
-        };
-      });
-      setParsedPreview(preview);
+      const rows = parseSpreadsheetRows(await file.arrayBuffer());
+      setTotalDetected(rows.length);
+      setParsedPreview(rows.slice(0, 6));
     } catch {
       showToast("Unable to preview spreadsheet. Try a valid .xlsx or .csv file.");
     }
   };
 
   const handleImportConfirm = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || !defaultBatch.trim()) {
+      showToast("Type a batch name before uploading");
+      return;
+    }
     setUploading(true);
     try {
       const res = await importStudentsFile(selectedFile, defaultBatch);
@@ -115,7 +189,7 @@ export function ImportStudentsModal() {
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Upload Student Numbers to PostgreSQL (Excel / CSV)
+                Upload contact numbers
               </h3>
               <p className="text-xs text-slate-500">
                 Currently {(analytics?.totalStudents ?? 0).toLocaleString()}{" "}
@@ -133,23 +207,28 @@ export function ImportStudentsModal() {
         </div>
 
         <div className="p-6 overflow-y-auto space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#f7faf8] border border-[#e5ece8] rounded-2xl p-3.5">
-            <div className="flex items-center gap-2 text-xs text-slate-600">
+          <div className="flex flex-wrap items-end justify-between gap-3 bg-[#f7faf8] border border-[#e5ece8] rounded-2xl p-3.5">
+            <label className="flex flex-col gap-1 text-xs text-slate-600 min-w-[240px] flex-1">
               <span className="font-semibold text-slate-800">
-                Default Batch:
+                Batch name
               </span>
               <input
                 value={defaultBatch}
                 onChange={(e) => setDefaultBatch(e.target.value)}
                 list="import-batch-list"
-                className="px-2.5 py-1 rounded-lg bg-white border border-[#dce6e0] text-xs font-medium text-slate-800"
+                placeholder="Type the batch for these numbers"
+                className="px-2.5 py-2 rounded-lg bg-white border border-[#dce6e0] text-sm font-medium text-slate-800"
               />
               <datalist id="import-batch-list">
                 {DEFAULT_BATCH_OPTIONS.map((b) => (
                   <option key={b} value={b} />
                 ))}
               </datalist>
-            </div>
+              <span className="text-[11px] text-slate-500">
+                Every number in this file is saved under this batch. Numbers
+                already in the database are skipped.
+              </span>
+            </label>
 
             <button
               type="button"
@@ -197,8 +276,9 @@ export function ImportStudentsModal() {
                 : "Drop your Excel (.xlsx, .xls) or CSV file here"}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Uploaded directly to NestJS & Supabase PostgreSQL • Columns: Name,
-              Phone, Batch, District
+              A single column of numbers is enough, like 94715588169. A name
+              column is optional. Duplicates are checked against the database
+              before anything is saved.
             </p>
           </label>
 
@@ -244,13 +324,13 @@ export function ImportStudentsModal() {
                       return (
                         <tr key={idx}>
                           <td className="px-4 py-2 font-semibold text-slate-800">
-                            {row.name}
+                            {row.name || "—"}
                           </td>
                           <td className="px-4 py-2 font-mono text-slate-700">
                             {norm.formatted || "—"}
                           </td>
                           <td className="px-4 py-2 text-slate-600">
-                            {row.batch}
+                            {row.batch || defaultBatch || "—"}
                           </td>
                           <td className="px-4 py-2 text-slate-600">
                             {row.district}
@@ -287,7 +367,7 @@ export function ImportStudentsModal() {
           {!summary && (
             <button
               type="button"
-              disabled={!selectedFile || uploading}
+              disabled={!selectedFile || !defaultBatch.trim() || uploading}
               onClick={() => void handleImportConfirm()}
               className="px-5 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold shadow-xs transition-colors"
             >

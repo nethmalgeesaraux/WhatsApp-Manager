@@ -32,15 +32,28 @@ export class WhatsAppService {
   ): Promise<WhatsAppSendResult> {
     const cfg = await this.workspaceService.getInternalConfig();
     const token =
-      cfg.whatsappAccessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+      process.env.WHATSAPP_ACCESS_TOKEN?.trim() ||
+      cfg.whatsappAccessToken ||
+      '';
     const phoneNumberId =
-      cfg.whatsappPhoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID;
+      process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() ||
+      cfg.whatsappPhoneNumberId ||
+      '';
+    const graphVersion =
+      process.env.WHATSAPP_GRAPH_API_VERSION?.trim() || 'v21.0';
+    const envCloud = Boolean(
+      process.env.WHATSAPP_ACCESS_TOKEN?.trim() &&
+        process.env.WHATSAPP_PHONE_NUMBER_ID?.trim(),
+    );
+    const useCloud =
+      Boolean(token && phoneNumberId) &&
+      (envCloud || cfg.connectionMode === 'CLOUD_API');
 
-    if (cfg.connectionMode === 'CLOUD_API' && token && phoneNumberId) {
+    if (useCloud) {
       try {
         const cleanRecipient = toPhone.replace(/\D/g, '');
         const res = await fetch(
-          `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
+          `https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages`,
           {
             method: 'POST',
             headers: {

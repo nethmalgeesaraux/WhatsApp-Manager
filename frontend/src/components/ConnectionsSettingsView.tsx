@@ -50,7 +50,9 @@ export function ConnectionsView() {
               WhatsApp Cloud API Connection
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Connect Meta WhatsApp Business Cloud API (or test in Sandbox mode)
+              Put WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in the
+              backend .env file. Those values are used for live sending. The
+              form below is only needed when the token is not in .env.
             </p>
           </div>
           <span

@@ -1,10 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import * as XLSX from 'xlsx';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StudentStatus } from '../generated/prisma/enums.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { normalizePhoneNumber } from '../common/phone.util.js';
 import { WorkspaceService } from '../workspace/workspace.service.js';
+import { parseContactSpreadsheet } from './spreadsheet.util.js';
 
 export interface StudentRowInput {
   name: string;
@@ -160,6 +160,10 @@ export class StudentsService {
     defaultBatch = 'General Batch',
     defaultDistrict = 'Colombo',
   ) {
+    const batchName = defaultBatch.trim();
+    if (!batchName) {
+      throw new BadRequestException('Batch name is required');
+    }
     if (!Array.isArray(rows) || rows.length === 0) {
       throw new BadRequestException('No rows provided to import');
     }
@@ -176,12 +180,11 @@ export class StudentsService {
     const toInsert: Prisma.StudentCreateManyInput[] = [];
 
     for (const row of rows) {
-      const rawName = String(row.name ?? '').trim();
       const { formatted, valid } = normalizePhoneNumber(
         row.phone,
         cfg.countryPrefix,
       );
-      if (!rawName || !formatted) {
+      if (!formatted || !valid) {
         invalid++;
         continue;
       }
@@ -190,15 +193,15 @@ export class StudentsService {
         continue;
       }
       seenPhones.add(formatted);
-      if (!valid) invalid++;
 
+      const rawName = String(row.name ?? '').trim();
       toInsert.push({
         studentCode: `STU-${String(seq).padStart(5, '0')}`,
-        name: rawName,
+        name: rawName || formatted,
         phone: formatted,
-        batch: String(row.batch ?? '').trim() || defaultBatch,
+        batch: String(row.batch ?? '').trim() || batchName,
         district: String(row.district ?? '').trim() || defaultDistrict,
-        status: valid ? StudentStatus.VALID : StudentStatus.INVALID,
+        status: StudentStatus.VALID,
       });
       seq++;
     }
@@ -228,34 +231,7 @@ export class StudentsService {
     defaultBatch = 'General Batch',
     defaultDistrict = 'Colombo',
   ) {
-    const workbook = XLSX.read(buffer, { type: 'buffer' });
-    const firstSheetName = workbook.SheetNames[0];
-    if (!firstSheetName) {
-      throw new BadRequestException('Uploaded spreadsheet has no sheets');
-    }
-
-    const sheet = workbook.Sheets[firstSheetName];
-    const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-      defval: '',
-    });
-
-    const mapped: StudentRowInput[] = jsonRows.map((row, idx) => {
-      const entries = Object.entries(row);
-      const findCol = (needles: string[]) => {
-        const hit = entries.find(([key]) =>
-          needles.some((needle) => key.toLowerCase().includes(needle)),
-        );
-        return hit ? String(hit[1]).trim() : '';
-      };
-
-      return {
-        name: findCol(['name', 'student']) || `Student ${idx + 1}`,
-        phone: findCol(['phone', 'mobile', 'whatsapp', 'tel', 'number']),
-        batch: findCol(['batch', 'class', 'course']) || defaultBatch,
-        district: findCol(['district', 'city', 'branch']) || defaultDistrict,
-      };
-    });
-
+    const mapped = parseContactSpreadsheet(buffer);
     return this.importRows(mapped, defaultBatch, defaultDistrict);
   }
 

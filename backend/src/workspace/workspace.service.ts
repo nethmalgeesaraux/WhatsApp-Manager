@@ -20,7 +20,18 @@ export class WorkspaceService implements OnModuleInit {
     await this.ensureDefaultConfig();
   }
 
+  private envCloudCredentials() {
+    const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim() || '';
+    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() || '';
+    return {
+      token,
+      phoneNumberId,
+      ready: Boolean(token && phoneNumberId),
+    };
+  }
+
   async ensureDefaultConfig() {
+    const env = this.envCloudCredentials();
     const existing = await this.prisma.workspaceConfig.findUnique({
       where: { id: 'default' },
     });
@@ -30,18 +41,29 @@ export class WorkspaceService implements OnModuleInit {
           id: 'default',
           instituteName: 'EduPulse Academy',
           connectedPhone: '+94 77 450 2026',
-          whatsappConnected: Boolean(
-            process.env.WHATSAPP_ACCESS_TOKEN &&
-              process.env.WHATSAPP_PHONE_NUMBER_ID,
-          ),
-          connectionMode:
-            process.env.WHATSAPP_ACCESS_TOKEN &&
-            process.env.WHATSAPP_PHONE_NUMBER_ID
-              ? 'CLOUD_API'
-              : 'SANDBOX',
+          whatsappConnected: env.ready,
+          connectionMode: env.ready ? 'CLOUD_API' : 'SANDBOX',
+          whatsappPhoneNumberId: env.phoneNumberId || null,
         },
       });
     }
+
+    if (
+      env.ready &&
+      (!existing.whatsappConnected ||
+        existing.connectionMode !== 'CLOUD_API' ||
+        existing.whatsappPhoneNumberId !== env.phoneNumberId)
+    ) {
+      return this.prisma.workspaceConfig.update({
+        where: { id: 'default' },
+        data: {
+          whatsappConnected: true,
+          connectionMode: 'CLOUD_API',
+          whatsappPhoneNumberId: env.phoneNumberId,
+        },
+      });
+    }
+
     return existing;
   }
 
